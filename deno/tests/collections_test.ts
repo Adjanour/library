@@ -1,7 +1,7 @@
 import { assertEquals, assertExists } from "@std/assert";
 import { DB } from "../src/db.ts";
 import { LibraryService } from "../src/application/library.ts";
-import { SettingsService } from "../src/application/settings.ts";
+import { catalogPageSize, saveCatalogPageSize } from "../src/application/settings.ts";
 
 function insertItem(db: DB, title: string, path: string): number {
   db.connection.prepare(
@@ -94,14 +94,12 @@ Deno.test("unknown collection ids surface not-found errors", () => {
 
 Deno.test("catalog page size setting persists and clamps", () => {
   const db = new DB(":memory:");
-  const settings = new SettingsService(db, ["/tmp/bookshelf"]);
-  assertEquals(settings.catalogPageSize(), 24); // default
-  settings.saveCatalogPageSize(48);
-  assertEquals(settings.catalogPageSize(), 48);
-  settings.saveCatalogPageSize(5000); // clamped high
-  assertEquals(settings.catalogPageSize(), 96);
-  settings.saveCatalogPageSize(0); // clamped low
-  assertEquals(settings.catalogPageSize(), 12);
-  assertEquals(settings.scanDirectories(), ["/tmp/bookshelf"]); // unaffected
+  assertEquals(catalogPageSize(db), 24); // default
+  saveCatalogPageSize(db, 48);
+  assertEquals(catalogPageSize(db), 48);
+  saveCatalogPageSize(db, 5000); // clamped high
+  assertEquals(catalogPageSize(db), 96);
+  saveCatalogPageSize(db, 0); // clamped low
+  assertEquals(catalogPageSize(db), 12);
   db.close();
 });

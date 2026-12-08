@@ -2,8 +2,12 @@ import { assertEquals, assertExists } from "@std/assert";
 import { basename, join } from "@std/path";
 import { DB } from "../src/db.ts";
 import { calculateContentHash, scanDirectory } from "../src/scanner.ts";
-import { EnrichmentService } from "../src/application/enrichment.ts";
-import { OrganizationService } from "../src/application/organization.ts";
+import {
+  applyOrganizationBatch,
+  organizationEntries,
+  prepareOrganizationBatch,
+  saveManagedRoot,
+} from "../src/application/organization.ts";
 
 Deno.test("organization moves a canonical copy into place and frees the source", async () => {
   const temp = await Deno.makeTempDir();
@@ -14,15 +18,14 @@ Deno.test("organization moves a canonical copy into place and frees the source",
   const db = new DB(":memory:");
   db.connection.prepare(`INSERT INTO items (title,authors,year,path,filename,type,doi,content_hash,size) VALUES (?,?,?,?,?,?,?,?,?)`)
     .run("A Reliable Paper", "Ada Lovelace", 2024, source, "source.pdf", "book", "10.1000/example", hash, 13);
-  const service = new OrganizationService(db, new EnrichmentService());
-  const root = await service.saveManagedRoot(managed);
+  const root = await saveManagedRoot(db, managed);
   assertEquals(root.ok, true);
-  const prepared = service.prepare();
+  const prepared = prepareOrganizationBatch(db);
   if ("error" in prepared) throw new Error(prepared.error);
   assertEquals(prepared.entries.length, 1);
   assertEquals(prepared.entries[0]?.work_type, "paper");
   assertEquals(prepared.entries[0]?.status, "planned");
-  const result = await service.apply(prepared.id, [1]);
+  const result = await applyOrganizationBatch(db, prepared.id, [1]);
   assertEquals(result.applied, 1);
   const item = db.getItem(1);
   assertEquals(item.ok, true);
@@ -65,9 +68,8 @@ Deno.test("organization classify prefers recorded metadata evidence", async () =
      VALUES (?,?,?,?,?,?)`,
   );
   insertEvidence.run(id, "doi", "10.1000/evidence", "pdf_text", 0.98, "local-v1");
-  const service = new OrganizationService(db, new EnrichmentService());
-  await service.saveManagedRoot(join(temp, "managed"));
-  const prepared = service.prepare();
+  await saveManagedRoot(db, join(temp, "managed"));
+  const prepared = prepareOrganizationBatch(db);
   if ("error" in prepared) throw new Error(prepared.error);
   assertEquals(prepared.entries[0]?.work_type, "paper");
   assertEquals(prepared.entries[0]?.reason, "DOI evidence");
@@ -82,9 +84,8 @@ Deno.test("organization holds unsafe or uncertain records for review", async () 
   const db = new DB(":memory:");
   db.connection.prepare("INSERT INTO items (title,path,filename,type,size) VALUES (?,?,?,?,?)")
     .run("", source, "unknown.pdf", "book", 7);
-  const service = new OrganizationService(db, new EnrichmentService());
-  await service.saveManagedRoot(join(temp, "managed"));
-  const prepared = service.prepare();
+  await saveManagedRoot(db, join(temp, "managed"));
+  const prepared = prepareOrganizationBatch(db);
   if ("error" in prepared) throw new Error(prepared.error);
   assertEquals(prepared.entries[0]?.status, "needs_review");
   assertEquals(prepared.entries[0]?.selected, 0);

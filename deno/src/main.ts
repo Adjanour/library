@@ -25,14 +25,28 @@ import { createRuntimeRoutes } from "./http/routes.ts";
 import { ReadingService } from "./application/reading.ts";
 import { QueueService } from "./application/queue.ts";
 import { LibraryService } from "./application/library.ts";
-import { SettingsService } from "./application/settings.ts";
-import { ScanningService } from "./application/scanning.ts";
+import {
+  catalogPageSize,
+  readerPreferences,
+  saveCatalogPageSize,
+  saveReaderPreferences,
+  saveScanDirectories,
+  scanDirectories as configuredScanDirectories,
+} from "./application/settings.ts";
+import { scanDirectory } from "./scanner.ts";
 import { FilesService } from "./application/files.ts";
 import { ThumbnailService } from "./application/thumbnails.ts";
 import { extractDocumentContent } from "./content.ts";
-import { EnrichmentService } from "./application/enrichment.ts";
+import { enrichItem } from "./application/enrichment.ts";
 import { GrobidService } from "./application/grobid.ts";
-import { OrganizationService } from "./application/organization.ts";
+import {
+  applyOrganizationBatch,
+  enrichMissingMetadata,
+  managedRoot,
+  organizationEntries,
+  prepareOrganizationBatch,
+  saveManagedRoot,
+} from "./application/organization.ts";
 
 const moduleStartedAt = performance.now();
 const app = new Hono();
@@ -51,12 +65,10 @@ const servicesStartedAt = performance.now();
 const reading = new ReadingService(db);
 const queue = new QueueService(db);
 const library = new LibraryService(db);
-const settings = new SettingsService(db, defaultScanDirectories());
-const scanning = new ScanningService(db);
+
 const files = new FilesService(db);
 const thumbnails = new ThumbnailService(db);
-const enrichment = new EnrichmentService();
-const organization = new OrganizationService(db, enrichment);
+
 const grobid = new GrobidService();
 const epubDiagnostics: Array<Record<string, unknown>> = [];
 const performanceDiagnostics: Array<Record<string, unknown>> = [];
@@ -154,24 +166,24 @@ app.post("/api/items/:id/enrich", async (c) => {
   if (!item.ok) return respond(item);
   const body = await c.req.json().catch(() => ({}));
   const allowTitleLookup = Boolean(body && typeof body === "object" && "allow_title_lookup" in body && body.allow_title_lookup);
-  const suggestions = await enrichment.enrich(item.value, allowTitleLookup);
+  const suggestions = await enrichItem(item.value, allowTitleLookup);
   const saved = library.saveSuggestions(id.value, suggestions);
   if (!saved.ok) return respond(saved);
   return Response.json({ saved: saved.value, suggestions: library.suggestions(id.value) });
 });
 
 app.post("/api/organization/enrich-missing", async () =>
-  Response.json(await organization.enrichMissing()));
+  Response.json(await enrichMissingMetadata(db)));
 
 app.post("/api/organization/prepare", () => {
-  const prepared = organization.prepare();
+  const prepared = prepareOrganizationBatch(db);
   return "error" in prepared
     ? Response.json({ error: prepared.error }, { status: 400 })
     : Response.json(prepared, { status: 201 });
 });
 
 app.get("/api/organization/:id", (c) =>
-  Response.json({ id: c.req.param("id"), entries: organization.entries(c.req.param("id")) }));
+  Response.json({ id: c.req.param("id"), entries: organizationEntries(db, c.req.param("id")) }));
 
 app.post("/api/organization/:id/apply", async (c) => {
   const body = await c.req.json().catch(() => null);
@@ -179,7 +191,7 @@ app.post("/api/organization/:id/apply", async (c) => {
     ? (body as { item_ids: unknown[] }).item_ids.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
     : [];
   if (!itemIDs.length) return Response.json({ error: "Select at least one planned item." }, { status: 400 });
-  return Response.json(await organization.apply(c.req.param("id"), itemIDs));
+  return Response.json(await applyOrganizationBatch(db, c.req.param("id"), itemIDs));
 });
 
 app.post("/api/items/:id/extract-grobid", async (c) => {
@@ -215,15 +227,15 @@ app.post("/api/metadata-suggestions/:id/:action", (c) => {
 
 app.get("/api/settings", () =>
   Response.json({
-    scan_directories: settings.scanDirectories(),
-    catalog_page_size: settings.catalogPageSize(),
+    scan_directories: configuredScanDirectories(db, defaultScanDirectories()),
+    catalog_page_size: catalogPageSize(db),
     platform: Deno.build.os,
     version: APP_VERSION,
     smoke_item_id: Number(Deno.env.get("LIBRARY_SMOKE_ITEM_ID") || Deno.env.get("LIBRARY_EPUB_SMOKE_ID")) || undefined,
     smoke_prewarm: Deno.env.get("LIBRARY_SMOKE_PREWARM") === "1",
-    reading_preferences: settings.readerPreferences(),
+    reading_preferences: readerPreferences(db),
     grobid_configured: grobid.configured,
-    managed_library_root: organization.managedRoot(),
+    managed_library_root: managedRoot(db),
   }));
 
 app.put("/api/settings/reading", async (c) => {
@@ -233,7 +245,7 @@ app.put("/api/settings/reading", async (c) => {
   if (!parsed.success) {
     return Response.json({ error: parsed.error.message }, { status: 400 });
   }
-  settings.saveReaderPreferences(parsed.data);
+  saveReaderPreferences(db, parsed.data);
   return Response.json(parsed.data);
 });
 
@@ -294,16 +306,16 @@ app.put("/api/settings", async (c) => {
   if (!parsed.success) {
     return Response.json({ error: parsed.error.message }, { status: 400 });
   }
-  const saved = await settings.saveScanDirectories(
+  const saved = await saveScanDirectories(db, 
     parsed.data.scan_directories,
   );
   if (!saved.ok) return Response.json({ error: saved.error }, { status: 400 });
   if (parsed.data.catalog_page_size) {
-    settings.saveCatalogPageSize(parsed.data.catalog_page_size);
+    saveCatalogPageSize(db, parsed.data.catalog_page_size);
   }
   return Response.json({
     scan_directories: saved.directories,
-    catalog_page_size: settings.catalogPageSize(),
+    catalog_page_size: catalogPageSize(db),
     platform: Deno.build.os,
     version: APP_VERSION,
   });
@@ -313,7 +325,7 @@ app.put("/api/settings/managed-library", async (c) => {
   const body = await c.req.json().catch(() => null);
   const root = body && typeof body === "object" && typeof (body as { root?: unknown }).root === "string"
     ? (body as { root: string }).root : "";
-  const saved = await organization.saveManagedRoot(root);
+  const saved = await saveManagedRoot(db, root);
   return saved.ok ? Response.json({ managed_library_root: saved.root }) : Response.json({ error: saved.error }, { status: 400 });
 });
 
@@ -806,7 +818,7 @@ app.post("/api/quit", async () => {
 });
 
 app.post("/api/scan", async (c) => {
-  let dirs = settings.scanDirectories();
+  let dirs = configuredScanDirectories(db, defaultScanDirectories());
   let force = false;
   try {
     const body = await c.req.json();
@@ -816,7 +828,7 @@ app.post("/api/scan", async (c) => {
     // No body sent — use defaults
   }
   let total = 0;
-  const result = await scanning.scan(dirs, (_current, t) => {
+  const result = await scanDirectory(db, dirs, (_current, t) => {
     total = t;
   }, force);
   return match(result, {

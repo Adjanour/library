@@ -1065,101 +1065,129 @@ export async function scanDirectory(
     }
 
     let indexed = 0;
-    for (let i = 0; i < files.length; i++) {
-      const path = files[i]!;
-      const filename = basename(path);
-      progress?.(i + 1, files.length, filename);
+    // Parse concurrently (subprocesses dominate: pdftotext/pdfinfo), then
+    // commit rows in batches. Progress reports per completed file.
+    const PARSE_CONCURRENCY = 8;
+    const UPSERT_BATCH = 64;
+    let completed = 0;
+    const buildItem = async (path: string): Promise<Partial<Item> | undefined> => {
+      try {
+        const filename = basename(path);
+        const ext = extname(path).toLowerCase();
+        let item: Partial<Item>;
 
-      const ext = extname(path).toLowerCase();
-      let item: Partial<Item>;
-
-      if (ext === ".pdf") {
-        item = await extractPDF(path, filename);
-      } else if (ext === ".epub") {
-        item = parseFile(path);
-        const epub = await extractEPUBMetadata(path);
-        const metadataEvidence: MetadataEvidence[] = [];
-        item.title = epub.title
-          ? cleanMetadata(epub.title)
-          : extractTitle(filename);
-        item.title_source = epub.title ? "metadata" : "filename";
-        if (isBadMetadata(item.title)) {
+        if (ext === ".pdf") {
+          item = await extractPDF(path, filename);
+        } else if (ext === ".epub") {
+          item = parseFile(path);
+          const epub = await extractEPUBMetadata(path);
+          const metadataEvidence: MetadataEvidence[] = [];
+          item.title = epub.title
+            ? cleanMetadata(epub.title)
+            : extractTitle(filename);
+          item.title_source = epub.title ? "metadata" : "filename";
+          if (isBadMetadata(item.title)) {
+            item.title = extractTitle(filename);
+            item.title_source = "filename";
+          }
+          if (isBadMetadata(item.title)) {
+            item.title = titleCaseFilename(filename);
+            item.title_source = "filename";
+          }
+          item.authors = epub.author || extractAuthors(filename);
+          if (epub.description) {
+            item.description = cleanMetadata(epub.description);
+          }
+          item.year = epub.year || extractYear(filename);
+          item.publisher = cleanMetadata(epub.publisher);
+          item.language = cleanMetadata(epub.language);
+          item.doi = epub.doi;
+          item.isbn = epub.isbn;
+          for (
+            const [field, value, source, confidence] of [
+              [
+                "title",
+                item.title,
+                epub.title ? "epub_opf" : "filename",
+                epub.title ? 0.98 : 0.45,
+              ],
+              [
+                "authors",
+                item.authors,
+                epub.author ? "epub_opf" : "filename",
+                epub.author ? 0.95 : 0.4,
+              ],
+              ["description", item.description, "epub_opf", 0.85],
+              [
+                "year",
+                item.year,
+                epub.year ? "epub_opf" : "filename",
+                epub.year ? 0.9 : 0.4,
+              ],
+              ["publisher", item.publisher, "epub_opf", 0.9],
+              ["language", item.language, "epub_opf", 0.9],
+              ["doi", item.doi, "epub_opf", 0.98],
+              ["isbn", item.isbn, "epub_opf", 0.98],
+            ] as const
+          ) {
+            const candidate = evidence(field, value, source, confidence);
+            if (candidate) metadataEvidence.push(candidate);
+          }
+          item.metadata_evidence = metadataEvidence;
+        } else {
+          item = parseFile(path);
           item.title = extractTitle(filename);
           item.title_source = "filename";
+          item.authors = extractAuthors(filename);
+          item.metadata_evidence = [
+            evidence("title", item.title, "filename", 0.4),
+            evidence("authors", item.authors, "filename", 0.35),
+          ].filter((candidate): candidate is MetadataEvidence =>
+            candidate !== null
+          );
         }
-        if (isBadMetadata(item.title)) {
-          item.title = titleCaseFilename(filename);
-          item.title_source = "filename";
-        }
-        item.authors = epub.author || extractAuthors(filename);
-        if (epub.description) {
-          item.description = cleanMetadata(epub.description);
-        }
-        item.year = epub.year || extractYear(filename);
-        item.publisher = cleanMetadata(epub.publisher);
-        item.language = cleanMetadata(epub.language);
-        item.doi = epub.doi;
-        item.isbn = epub.isbn;
-        for (
-          const [field, value, source, confidence] of [
-            [
-              "title",
-              item.title,
-              epub.title ? "epub_opf" : "filename",
-              epub.title ? 0.98 : 0.45,
-            ],
-            [
-              "authors",
-              item.authors,
-              epub.author ? "epub_opf" : "filename",
-              epub.author ? 0.95 : 0.4,
-            ],
-            ["description", item.description, "epub_opf", 0.85],
-            [
-              "year",
-              item.year,
-              epub.year ? "epub_opf" : "filename",
-              epub.year ? 0.9 : 0.4,
-            ],
-            ["publisher", item.publisher, "epub_opf", 0.9],
-            ["language", item.language, "epub_opf", 0.9],
-            ["doi", item.doi, "epub_opf", 0.98],
-            ["isbn", item.isbn, "epub_opf", 0.98],
-          ] as const
-        ) {
-          const candidate = evidence(field, value, source, confidence);
-          if (candidate) metadataEvidence.push(candidate);
-        }
-        item.metadata_evidence = metadataEvidence;
-      } else {
-        item = parseFile(path);
-        item.title = extractTitle(filename);
-        item.title_source = "filename";
-        item.authors = extractAuthors(filename);
-        item.metadata_evidence = [
-          evidence("title", item.title, "filename", 0.4),
-          evidence("authors", item.authors, "filename", 0.35),
-        ].filter((candidate): candidate is MetadataEvidence =>
-          candidate !== null
-        );
+
+        item.year = item.year || extractYear(filename);
+        item.category = item.category || guessCategory(item.title ?? "", path, filename);
+        item.tags = item.tags || guessTags(item.title ?? "", path, filename, ext);
+        item.purpose = item.purpose ||
+          guessPurpose(
+            item.title ?? "",
+            item.category,
+            item.tags,
+            item.description ?? "",
+            filename,
+          );
+        item.description = item.description || "";
+        item.content_hash = await calculateContentHash(path);
+        return item;
+      } catch {
+        return undefined; // a single unreadable file must not abort the scan
       }
+    };
 
-      item.year = item.year || extractYear(filename);
-      item.category = item.category || guessCategory(item.title ?? "", path, filename);
-      item.tags = item.tags || guessTags(item.title ?? "", path, filename, ext);
-      item.purpose = item.purpose ||
-        guessPurpose(
-          item.title ?? "",
-          item.category,
-          item.tags,
-          item.description ?? "",
-          filename,
-        );
-      item.description = item.description || "";
-      item.content_hash = await calculateContentHash(path);
-
-      const upsertResult = db.upsertItem(item as Item);
-      if (upsertResult.ok) indexed++;
+    for (let i = 0; i < files.length; i += PARSE_CONCURRENCY) {
+      const batch = files.slice(i, i + PARSE_CONCURRENCY);
+      const parsed = await Promise.all(
+        batch.map(async (path) => {
+          const item = await buildItem(path);
+          completed++;
+          progress?.(completed, files.length, basename(path));
+          return item;
+        }),
+      );
+      const rows = parsed.filter((item): item is Partial<Item> => item !== undefined);
+      if (rows.length === 0) continue;
+      const batchResult = db.upsertItems(rows as Item[]);
+      if (batchResult.ok) {
+        indexed += rows.length;
+      } else {
+        // Isolate the offending row instead of losing the whole batch.
+        for (const row of rows) {
+          const one = db.upsertItem(row as Item);
+          if (one.ok) indexed++;
+        }
+      }
     }
 
     // Keep the document-content index in sync with the catalog. Content is

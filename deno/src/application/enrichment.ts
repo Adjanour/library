@@ -35,17 +35,8 @@ function candidate(
   return { field, value, source, confidence, details_json: JSON.stringify(details) };
 }
 
-/** Deliberately invoked only by an explicit user action in the item panel. */
-export class EnrichmentService {
-  async enrich(item: Item, allowTitleLookup = false): Promise<Candidate[]> {
-    const results = await Promise.all([
-      this.crossref(item, allowTitleLookup).catch(() => []),
-      this.openLibrary(item, allowTitleLookup).catch(() => []),
-    ]);
-    return results.flat();
-  }
-
-  private async crossref(item: Item, allowTitleLookup: boolean): Promise<Candidate[]> {
+function crossref(item: Item, allowTitleLookup: boolean): Promise<Candidate[]> {
+  return (async () => {
     let url = "";
     let confidence = 0.72;
     if (item.doi) {
@@ -70,9 +61,11 @@ export class EnrichmentService {
       candidate("publisher", text(work.publisher), source, confidence, details),
       candidate("doi", text(work.DOI), source, confidence, details),
     ].filter((value): value is Candidate => Boolean(value));
-  }
+  })();
+}
 
-  private async openLibrary(item: Item, allowTitleLookup: boolean): Promise<Candidate[]> {
+function openLibrary(item: Item, allowTitleLookup: boolean): Promise<Candidate[]> {
+  return (async () => {
     let url = "";
     let confidence = 0.72;
     let direct = false;
@@ -103,5 +96,13 @@ export class EnrichmentService {
       candidate("publisher", Array.isArray(book.publishers) ? text((book.publishers[0] as Record<string, unknown>).name ?? book.publishers[0]) : text(book.publisher), source, confidence, details),
       candidate("isbn", isbn, source, confidence, details),
     ].filter((value): value is Candidate => Boolean(value));
-  }
+  })();
+}
+
+/** Deliberately invoked only by an explicit user action in the item panel. */
+export function enrichItem(item: Item, allowTitleLookup = false): Promise<Candidate[]> {
+  return Promise.all([
+    crossref(item, allowTitleLookup).catch(() => []),
+    openLibrary(item, allowTitleLookup).catch(() => []),
+  ]).then((results) => results.flat());
 }

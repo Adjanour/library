@@ -2,7 +2,7 @@ import { basename, dirname, extname, isAbsolute, join, normalize } from "@std/pa
 import type { DB } from "../db.ts";
 import type { Item } from "../types.ts";
 import { calculateContentHash } from "../scanner.ts";
-import { EnrichmentService } from "./enrichment.ts";
+import { enrichItem } from "./enrichment.ts";
 
 export type WorkType = "book" | "paper" | "thesis" | "needs_review";
 
@@ -122,30 +122,31 @@ function target(root: string, item: Item, type: WorkType): string {
   return join(root, "Needs review", safeSegment(basename(item.path), "unknown") );
 }
 
-/** Plans and applies managed-copy changes. It never deletes a source file. */
-export class OrganizationService {
-  constructor(private readonly db: DB, private readonly enrichment: EnrichmentService) {}
+/** Plans and applies managed-copy changes. It never deletes a source file:
+ * apply() moves the file into the managed root and the catalog row follows it. */
+export function managedRoot(db: DB): string {
+  return db.getSetting("managed_library_root") ?? "";
+}
 
-  managedRoot(): string { return this.db.getSetting("managed_library_root") ?? ""; }
-  async saveManagedRoot(root: string) {
-    const path = normalize(root.trim());
-    if (!isAbsolute(path)) return { ok: false as const, error: "Managed library folder must be an absolute path." };
-    try { await Deno.mkdir(path, { recursive: true }); } catch { return { ok: false as const, error: "Managed library folder cannot be created." }; }
-    this.db.setSetting("managed_library_root", path);
-    return { ok: true as const, root: path };
-  }
+export async function saveManagedRoot(db: DB, root: string) {
+  const path = normalize(root.trim());
+  if (!isAbsolute(path)) return { ok: false as const, error: "Managed library folder must be an absolute path." };
+  try { await Deno.mkdir(path, { recursive: true }); } catch { return { ok: false as const, error: "Managed library folder cannot be created." }; }
+  db.setSetting("managed_library_root", path);
+  return { ok: true as const, root: path };
+}
 
-  prepare(): { id: string; entries: OrganizationEntry[] } | { error: string } {
-    const root = this.managedRoot();
+export function prepareOrganizationBatch(db: DB): { id: string; entries: OrganizationEntry[] } | { error: string } {
+    const root = managedRoot(db);
     if (!root) return { error: "Set a managed library folder before preparing an organization batch." };
     const id = crypto.randomUUID();
-    const evidenceByItem = loadEvidence(this.db);
-    const insertBatch = this.db.connection.prepare("INSERT INTO organization_batches (id, status) VALUES (?, 'review')");
-    const insert = this.db.connection.prepare(`INSERT INTO organization_entries (batch_id,item_id,selected,status,work_type,destination_path,reason,confidence) VALUES (?,?,?,?,?,?,?,?)`);
-    const markItem = this.db.connection.prepare("UPDATE items SET work_type=?, organization_status=? WHERE id=?");
-    inTransaction(this.db, () => {
+    const evidenceByItem = loadEvidence(db);
+    const insertBatch = db.connection.prepare("INSERT INTO organization_batches (id, status) VALUES (?, 'review')");
+    const insert = db.connection.prepare(`INSERT INTO organization_entries (batch_id,item_id,selected,status,work_type,destination_path,reason,confidence) VALUES (?,?,?,?,?,?,?,?)`);
+    const markItem = db.connection.prepare("UPDATE items SET work_type=?, organization_status=? WHERE id=?");
+    inTransaction(db, () => {
       insertBatch.run(id);
-      for (const item of this.db.getAllItems()) {
+      for (const item of db.getAllItems()) {
         if (item.ignored || item.managed || !supported.has(extname(item.path).toLowerCase())) continue;
         const kind = classify(item, evidenceByItem.get(item.id));
         const destination = target(root, item, kind.type);
@@ -155,21 +156,24 @@ export class OrganizationService {
         markItem.run(kind.type, status === "planned" ? "planned" : "needs_review", item.id);
       }
     });
-    return { id, entries: this.entries(id) };
+    return { id, entries: organizationEntries(db, id) };
   }
 
-  entries(batchID: string): OrganizationEntry[] {
-    return this.db.connection.prepare(`SELECT e.*, i.id AS catalog_item_id, i.title, i.authors, i.year, i.path, i.filename, i.type, i.category, i.tags, i.purpose, i.description, i.publisher, i.language, i.doi, i.isbn, i.arxiv_id, i.content_hash, i.size, i.added_at, i.updated_at FROM organization_entries e JOIN items i ON i.id=e.item_id WHERE e.batch_id=? ORDER BY e.status, i.title`).all(batchID).map((row) => {
+export function organizationEntries(db: DB, batchID: string): OrganizationEntry[] {
+    return db.connection.prepare(`SELECT e.*, i.id AS catalog_item_id, i.title, i.authors, i.year, i.path, i.filename, i.type, i.category, i.tags, i.purpose, i.description, i.publisher, i.language, i.doi, i.isbn, i.arxiv_id, i.content_hash, i.size, i.added_at, i.updated_at FROM organization_entries e JOIN items i ON i.id=e.item_id WHERE e.batch_id=? ORDER BY e.status, i.title`).all(batchID).map((row) => {
       const item = { ...row } as unknown as Item & OrganizationEntry & { catalog_item_id: number };
       const { id, batch_id, item_id, selected, status, work_type, destination_path, reason, confidence, result_json, catalog_item_id, ...itemFields } = item;
       return { id, batch_id, item_id, selected, status, work_type, destination_path, reason, confidence, result_json, item: { ...itemFields, id: catalog_item_id } as Item };
     });
   }
 
-  async enrichMissing(options: { limit?: number; concurrency?: number } = {}): Promise<{ attempted: number; saved: number }> {
+export async function enrichMissingMetadata(
+  db: DB,
+  options: { limit?: number; concurrency?: number } = {},
+): Promise<{ attempted: number; saved: number }> {
     const limit = options.limit ?? 200;
     const concurrency = Math.max(1, Math.min(8, options.concurrency ?? 4));
-    const candidates = (this.db.getAllItems() as Item[])
+    const candidates = (db.getAllItems() as Item[])
       .filter((item) =>
         !item.ignored && !item.managed && !item.enrichment_attempted_at &&
         supported.has(extname(item.path).toLowerCase())
@@ -179,10 +183,10 @@ export class OrganizationService {
     let index = 0;
     const attemptOne = async (item: Item) => {
       attempted++;
-      const suggestions = await this.enrichment.enrich(item, true);
-      const result = this.db.saveMetadataSuggestions(item.id, suggestions);
+      const suggestions = await enrichItem(item, true);
+      const result = db.saveMetadataSuggestions(item.id, suggestions);
       if (result.ok) saved += result.value;
-      this.db.connection.prepare("UPDATE items SET enrichment_attempted_at=CURRENT_TIMESTAMP WHERE id=?").run(item.id);
+      db.connection.prepare("UPDATE items SET enrichment_attempted_at=CURRENT_TIMESTAMP WHERE id=?").run(item.id);
     };
     const workers = Array.from({ length: Math.min(concurrency, candidates.length) }, async () => {
       while (true) {
@@ -197,8 +201,12 @@ export class OrganizationService {
     return { attempted, saved };
   }
 
-  async apply(batchID: string, itemIDs: number[]): Promise<{ applied: number; skipped: number; errors: string[] }> {
-    const entries = this.entries(batchID).filter((entry) => entry.status === "planned" && entry.selected && itemIDs.includes(entry.item_id));
+export async function applyOrganizationBatch(
+  db: DB,
+  batchID: string,
+  itemIDs: number[],
+): Promise<{ applied: number; skipped: number; errors: string[] }> {
+    const entries = organizationEntries(db, batchID).filter((entry) => entry.status === "planned" && entry.selected && itemIDs.includes(entry.item_id));
     let applied = 0, skipped = 0;
     const errors: string[] = [];
     const updates: { entryId: number; status: string; resultJson: string }[] = [];
@@ -206,7 +214,7 @@ export class OrganizationService {
     for (const entry of entries) {
       const item = entry.item!;
       try {
-        const duplicate = item.content_hash ? this.db.connection.prepare("SELECT id FROM items WHERE managed=1 AND content_hash=? LIMIT 1").get(item.content_hash) as { id: number } | undefined : undefined;
+        const duplicate = item.content_hash ? db.connection.prepare("SELECT id FROM items WHERE managed=1 AND content_hash=? LIMIT 1").get(item.content_hash) as { id: number } | undefined : undefined;
         if (duplicate) {
           updates.push({
             entryId: entry.id,
@@ -270,19 +278,18 @@ export class OrganizationService {
         errors.push(`${item.title}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    const markEntry = this.db.connection.prepare(
+    const markEntry = db.connection.prepare(
       "UPDATE organization_entries SET status=?, result_json=? WHERE id=?",
     );
-    const markItem = this.db.connection.prepare(
+    const markItem = db.connection.prepare(
       `UPDATE items SET path=?, filename=?, source_path=CASE WHEN source_path='' THEN path ELSE source_path END,
          managed=1, organization_status='managed', work_type=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
     );
-    inTransaction(this.db, () => {
+    inTransaction(db, () => {
       for (const item of itemUpdates) markItem.run(item.destination, item.filename, item.workType, item.itemId);
       for (const update of updates) markEntry.run(update.status, update.resultJson, update.entryId);
-      this.db.connection.prepare("UPDATE organization_batches SET status=?, applied_at=CURRENT_TIMESTAMP, summary_json=? WHERE id=?")
+      db.connection.prepare("UPDATE organization_batches SET status=?, applied_at=CURRENT_TIMESTAMP, summary_json=? WHERE id=?")
         .run(errors.length ? "completed_with_errors" : "applied", JSON.stringify({ applied, skipped, errors }), batchID);
     });
     return { applied, skipped, errors };
-  }
 }
