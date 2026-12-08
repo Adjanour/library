@@ -1214,6 +1214,7 @@ export class DB {
         const row = this.conn.prepare("SELECT last_insert_rowid() AS id")
           .get() as { id: number };
         this.recordMetadataEvidence(row.id, item.metadata_evidence ?? []);
+        this.syncItemTags(row.id, item.tags ?? "");
         return;
       }
 
@@ -1261,6 +1262,19 @@ export class DB {
           );
       }
       this.recordMetadataEvidence(existing.id, item.metadata_evidence ?? []);
+      this.syncItemTags(existing.id, item.tags ?? "");
+    }
+  }
+
+  /** Keep the item_tags facet table in lockstep with the item's tags CSV. */
+  private syncItemTags(itemID: number, tagsCsv: string): void {
+    this.conn.prepare("DELETE FROM item_tags WHERE item_id = ?").run(itemID);
+    const insert = this.conn.prepare(
+      "INSERT OR IGNORE INTO item_tags (item_id, tag) VALUES (?, ?)",
+    );
+    for (const tag of tagsCsv.split(",")) {
+      const trimmed = tag.trim();
+      if (trimmed) insert.run(itemID, trimmed);
     }
   }
 
