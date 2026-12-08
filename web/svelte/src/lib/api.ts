@@ -129,8 +129,16 @@ export interface AppSettings {
   platform: 'linux' | 'darwin' | 'windows';
   version: string;
   smoke_item_id?: number;
+  smoke_prewarm?: boolean;
   reading_preferences?: ReaderPreferences;
   grobid_configured?: boolean;
+  managed_library_root?: string;
+}
+
+export interface OrganizationEntry {
+  id: number; batch_id: string; item_id: number; selected: number; status: string;
+  work_type: 'book' | 'paper' | 'thesis' | 'needs_review'; destination_path: string;
+  reason: string; confidence: number; result_json: string; item: Item;
 }
 
 export interface Collection {
@@ -203,9 +211,9 @@ export interface ReadingDashboard {
   week_reading_minutes: number;
 }
 
-async function get<T>(path: string): Promise<T> {
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (path !== '/api/bootstrap') await loadBootstrap();
-  const res = await httpTransport.request(API + path);
+  const res = await httpTransport.request(API + path, { signal });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   return res.json();
 }
@@ -251,8 +259,8 @@ async function patch<T>(path: string, body: unknown): Promise<T> {
 }
 
 export const api = {
-  bootstrap: (): Promise<BootstrapResponse> => loadBootstrap(),
-  search: (q: string, opts?: { type?: string | string[]; category?: string | string[]; tag?: string | string[]; purpose?: string | string[]; status?: string; sort?: string; page?: number; limit?: number; cursor?: string }) => {
+  bootstrap: (_signal?: AbortSignal): Promise<BootstrapResponse> => loadBootstrap(),
+  search: (q: string, opts?: { type?: string | string[]; category?: string | string[]; tag?: string | string[]; purpose?: string | string[]; status?: string; sort?: string; page?: number; limit?: number; cursor?: string }, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     for (const [key, value] of Object.entries({ type: opts?.type, category: opts?.category, tag: opts?.tag, purpose: opts?.purpose })) {
@@ -264,43 +272,48 @@ export const api = {
     if (opts?.page) params.set('page', String(opts.page));
     if (opts?.limit) params.set('limit', String(opts.limit));
     if (opts?.cursor) params.set('cursor', opts.cursor);
-    return get<SearchResult>('/api/search?' + params);
+    return get<SearchResult>('/api/search?' + params, signal);
   },
-  stats: () => get<Stats>('/api/stats'),
-  contentIndexStats: () => get<ContentIndexStats>('/api/content-index/stats'),
-  health: () => get<Record<string, unknown>>('/api/health'),
-  startupDiagnostics: () => get<Record<string, unknown>>('/api/diagnostics/startup'),
-  epubDiagnostics: () => get<Record<string, unknown>[]>('/api/diagnostics/epub'),
-  categories: () => get<CategoryCount[]>('/api/categories'),
+  stats: (signal?: AbortSignal) => get<Stats>('/api/stats', signal),
+  contentIndexStats: (signal?: AbortSignal) => get<ContentIndexStats>('/api/content-index/stats', signal),
+  health: (signal?: AbortSignal) => get<Record<string, unknown>>('/api/health', signal),
+  startupDiagnostics: (signal?: AbortSignal) => get<Record<string, unknown>>('/api/diagnostics/startup', signal),
+  epubDiagnostics: (signal?: AbortSignal) => get<Record<string, unknown>[]>('/api/diagnostics/epub', signal),
+  categories: (signal?: AbortSignal) => get<CategoryCount[]>('/api/categories', signal),
   open: (id: number) => post(`/api/open/${id}`),
-  item: (id: number) => get<Item>(`/api/items/${id}`),
+  item: (id: number, signal?: AbortSignal) => get<Item>(`/api/items/${id}`, signal),
   updateItem: (id: number, updates: ItemUpdate) => put<Item>(`/api/items/${id}`, updates),
-  metadataEvidence: (id: number) => get<MetadataEvidence[]>(`/api/items/${id}/evidence`),
-  metadataSuggestions: (id: number) => get<MetadataSuggestion[]>(`/api/items/${id}/suggestions`),
-  pendingMetadataSuggestions: () => get<PendingMetadataSuggestion[]>('/api/metadata-suggestions/pending'),
+  metadataEvidence: (id: number, signal?: AbortSignal) => get<MetadataEvidence[]>(`/api/items/${id}/evidence`, signal),
+  metadataSuggestions: (id: number, signal?: AbortSignal) => get<MetadataSuggestion[]>(`/api/items/${id}/suggestions`, signal),
+  pendingMetadataSuggestions: (signal?: AbortSignal) => get<PendingMetadataSuggestion[]>('/api/metadata-suggestions/pending', signal),
   enrich: (id: number, allowTitleLookup = true) => post<{ saved: number; suggestions: MetadataSuggestion[] }>(`/api/items/${id}/enrich`, { allow_title_lookup: allowTitleLookup }),
   extractGrobid: (id: number) => post<{ saved: number; suggestions: MetadataSuggestion[] }>(`/api/items/${id}/extract-grobid`),
   resolveSuggestion: (id: number, apply: boolean) => post<Item | null>(`/api/metadata-suggestions/${id}/${apply ? 'apply' : 'reject'}`),
-  relatedCopies: (id: number) => get<Item[]>(`/api/items/${id}/related`),
-  searchContent: (q: string, limit = 8) => get<ContentSearchResult[]>(`/api/search/content?q=${encodeURIComponent(q)}&limit=${limit}`),
-  contentIndexState: (id: number) => get<ContentIndexState | null>(`/api/items/${id}/content-index`),
+  relatedCopies: (id: number, signal?: AbortSignal) => get<Item[]>(`/api/items/${id}/related`, signal),
+  searchContent: (q: string, limit = 8, signal?: AbortSignal) => get<ContentSearchResult[]>(`/api/search/content?q=${encodeURIComponent(q)}&limit=${limit}`, signal),
+  contentIndexState: (id: number, signal?: AbortSignal) => get<ContentIndexState | null>(`/api/items/${id}/content-index`, signal),
   indexContent: (id: number, ocr = false) => post<{ status: ContentIndexState['status']; chunks: number; error: string }>(`/api/items/${id}/content-index`, { ocr }),
   bulkUpdate: (ids: number[], updates: ItemUpdate) => patch<{ batch_id: string; updated: number }>('/api/items/bulk', { ids, updates }),
   undoEdits: (batchId: string) => post<{ restored: number }>(`/api/edits/${batchId}/undo`),
   delete: (id: number) => del(`/api/items/${id}`),
   scan: () => post<{ indexed: number; total: number }>('/api/scan'),
-  settings: () => get<AppSettings>('/api/settings'),
+  settings: (signal?: AbortSignal) => get<AppSettings>('/api/settings', signal),
   updateSettings: (settings: Pick<AppSettings, 'scan_directories' | 'catalog_page_size'>) => put<AppSettings>('/api/settings', settings),
+  updateManagedLibraryRoot: (root: string) => put<{ managed_library_root: string }>('/api/settings/managed-library', { root }),
+  enrichMissingMetadata: () => post<{ attempted: number; saved: number }>('/api/organization/enrich-missing'),
+  prepareOrganization: () => post<{ id: string; entries: OrganizationEntry[] }>('/api/organization/prepare'),
+  organizationBatch: (id: string) => get<{ id: string; entries: OrganizationEntry[] }>(`/api/organization/${id}`),
+  applyOrganization: (id: string, itemIDs: number[]) => post<{ applied: number; skipped: number; errors: string[] }>(`/api/organization/${id}/apply`, { item_ids: itemIDs }),
   epubDiagnostic: (payload: Record<string, unknown>) => post<{ ok: true }>('/api/diagnostics/epub', payload),
   updateReadingPreferences: (preferences: ReaderPreferences) => put<ReaderPreferences>('/api/settings/reading', preferences),
   quit: () => post<{ status: string }>('/api/quit'),
-  tags: () => get<TagCount[]>('/api/tags'),
-  purposes: () => get<TagCount[]>('/api/purposes'),
+  tags: (signal?: AbortSignal) => get<TagCount[]>('/api/tags', signal),
+  purposes: (signal?: AbortSignal) => get<TagCount[]>('/api/purposes', signal),
 
   // Collections
-  collections: () => get<Collection[]>('/api/collections'),
-  collection: (id: number) => get<Collection>(`/api/collections/${id}`),
-  collectionItems: (id: number) => get<Item[]>(`/api/collections/${id}/items`),
+  collections: (signal?: AbortSignal) => get<Collection[]>('/api/collections', signal),
+  collection: (id: number, signal?: AbortSignal) => get<Collection>(`/api/collections/${id}`, signal),
+  collectionItems: (id: number, signal?: AbortSignal) => get<Item[]>(`/api/collections/${id}/items`, signal),
   createCollection: (name: string, description = '') =>
     post<Collection>('/api/collections', { name, description }),
   updateCollection: (id: number, name: string, description: string) =>
@@ -313,9 +326,9 @@ export const api = {
   reorderCollection: (collectionId: number, ids: number[]) => post(`/api/collections/${collectionId}/reorder`, { ids }),
 
   // Reading progress
-  readingProgress: (id: number) => get<ReadingProgress>(`/api/reading/progress/${id}`),
+  readingProgress: (id: number, signal?: AbortSignal) => get<ReadingProgress>(`/api/reading/progress/${id}`, signal),
   updateProgress: (id: number, progress: ReadingProgressUpdate) => post<ReadingProgress>(`/api/reading/progress/${id}`, progress),
-  readingDashboard: () => get<ReadingDashboard>('/api/reading/dashboard'),
+  readingDashboard: (signal?: AbortSignal) => get<ReadingDashboard>('/api/reading/dashboard', signal),
 
   // Reading sessions
   startReading: (id: number) => post<ReadingSession>(`/api/reading/start/${id}`),
@@ -327,10 +340,10 @@ export const api = {
   addAnnotation: (id: number, annotation: Pick<Annotation, 'cfi_range' | 'text' | 'note'>) => post<Annotation>(`/api/reading/annotations/${id}`, annotation),
   removeAnnotation: (id: number, range: string) => del<{ removed: boolean }>(`/api/reading/annotations/${id}?cfi_range=${encodeURIComponent(range)}`),
   stopReading: (id: number, pagesRead?: number) => post(`/api/reading/stop/${id}`, { pages_read: pagesRead || 0 }),
-  readingSessions: (id: number) => get<ReadingSession[]>(`/api/reading/sessions/${id}`),
+  readingSessions: (id: number, signal?: AbortSignal) => get<ReadingSession[]>(`/api/reading/sessions/${id}`, signal),
 
   // Reading queue
-  readingQueue: () => get<ReadingQueueItem[]>('/api/reading/queue'),
+  readingQueue: (signal?: AbortSignal) => get<ReadingQueueItem[]>('/api/reading/queue', signal),
   addToQueue: (item: Partial<ReadingQueueItem>) => post('/api/reading/queue', item),
   removeFromQueue: (id: number) => del(`/api/reading/queue/${id}`),
   reorderQueue: (ids: number[]) => post('/api/reading/queue/reorder', { ids }),

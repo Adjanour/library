@@ -1,15 +1,19 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { createQuery } from '@tanstack/svelte-query';
   import { goto } from '$app/navigation';
   import BookCard from '$lib/components/BookCard.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import Skeleton from '$lib/components/Skeleton.svelte';
   import { api, type Collection, type Item } from '$lib/api';
+  import { invalidate } from '$lib/queryInvalidation';
+  import { queryClient } from '$lib/queryClient';
+  import { runtimeQueries } from '$lib/runtimeQueries';
   import { toast } from '$lib/toast.svelte';
 
-  let collections = $state<Collection[]>([]);
-  let loading = $state(true);
-  let error = $state('');
+  const collectionsQuery = createQuery(runtimeQueries.collections());
+  const collections = $derived($collectionsQuery.data ?? [] as Collection[]);
+  const loading = $derived($collectionsQuery.isPending);
+  const error = $derived($collectionsQuery.error?.message ?? '');
 
   // Create form
   let name = $state('');
@@ -27,21 +31,14 @@
   let editName = $state('');
   let editDescription = $state('');
   let savingDetails = $state(false);
+  let manageOrder = $state(false);
+  let addPickerOpen = $state(false);
+  let addSelection = $state<Set<number>>(new Set());
 
   // Add-from-library search inside an open collection
   let addItemQuery = $state('');
   let addResults = $state<Item[]>([]);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
-
-  async function loadCollections() {
-    loading = true;
-    try {
-      collections = await api.collections();
-      error = '';
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : 'Could not load collections.';
-    } finally { loading = false; }
-  }
 
   async function createCollection(event?: SubmitEvent) {
     event?.preventDefault();
@@ -50,7 +47,7 @@
     creating = true;
     try {
       const created = await api.createCollection(trimmed, description.trim());
-      collections = [...collections, created].sort((a, b) => a.name.localeCompare(b.name));
+      await Promise.all([invalidate.collection(created.id), $collectionsQuery.refetch()]);
       recentlyCreated = created.id;
       name = ''; description = '';
       toast(`Collection “${trimmed}” created`);
@@ -70,10 +67,10 @@
     addResults = [];
     loadingItems = true;
     try {
-      openItems = await api.collectionItems(collection.id);
+      openItems = await queryClient.fetchQuery(runtimeQueries.collectionItems(collection.id));
       membership = new Set(openItems.map((item) => item.id));
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : 'Could not load the collection.';
+      toast(cause instanceof Error ? cause.message : 'Could not load the collection.');
     } finally { loadingItems = false; }
   }
 
@@ -90,8 +87,7 @@
     try {
       const updated = await api.updateCollection(openCollection.id, editName, editDescription);
       openCollection = updated;
-      collections = collections.map((collection) => collection.id === updated.id ? updated : collection)
-        .sort((a, b) => a.name.localeCompare(b.name));
+      await Promise.all([invalidate.collection(updated.id), $collectionsQuery.refetch()]);
       editingDetails = false;
       toast('Collection details saved');
     } catch (cause) {
@@ -102,19 +98,18 @@
   async function refreshOpen() {
     if (!openCollection) return;
     const [items, collection] = await Promise.all([
-      api.collectionItems(openCollection.id).catch(() => openItems),
-      api.collection(openCollection.id).catch(() => openCollection!),
+      queryClient.fetchQuery(runtimeQueries.collectionItems(openCollection.id)).catch(() => openItems),
+      queryClient.fetchQuery(runtimeQueries.collection(openCollection.id)).catch(() => openCollection!),
     ]);
     openItems = items;
     membership = new Set(items.map((item) => item.id));
     openCollection = collection;
-    collections = collections.map((entry) => entry.id === collection.id ? collection : entry);
   }
 
   async function deleteCollection(collection: Collection) {
     try {
       await api.deleteCollection(collection.id);
-      collections = collections.filter((entry) => entry.id !== collection.id);
+      await $collectionsQuery.refetch();
       toast(`Deleted collection “${collection.name}”`);
       if (openCollection?.id === collection.id) { openCollection = null; openItems = []; }
     } catch (cause) {
@@ -128,9 +123,34 @@
       await api.addToCollection(openCollection.id, item.id);
       membership = new Set([...membership, item.id]);
       toast(`Added “${item.title}” to “${openCollection.name}”`);
+      await invalidate.collection(openCollection.id);
       await refreshOpen();
     } catch (cause) {
       toast(cause instanceof Error ? cause.message : 'Could not add the item.');
+    }
+  }
+
+  function toggleAddSelection(item: Item) {
+    const next = new Set(addSelection);
+    if (next.has(item.id)) next.delete(item.id);
+    else next.add(item.id);
+    addSelection = next;
+  }
+
+  async function addSelectedItems() {
+    if (!openCollection || !addSelection.size) return;
+    const selected = addResults.filter((item) => addSelection.has(item.id));
+    try {
+      await Promise.all(selected.map((item) => api.addToCollection(openCollection!.id, item.id)));
+      await invalidate.collection(openCollection.id);
+      await refreshOpen();
+      toast(`Added ${selected.length} book${selected.length === 1 ? '' : 's'} to “${openCollection.name}”`);
+      addPickerOpen = false;
+      addItemQuery = '';
+      addResults = [];
+      addSelection = new Set();
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : 'Could not add the selected books.');
     }
   }
 
@@ -140,6 +160,7 @@
       await api.removeFromCollection(openCollection.id, item.id);
       membership = new Set([...membership].filter((id) => id !== item.id));
       toast(`Removed “${item.title}” from “${openCollection.name}”`);
+      await invalidate.collection(openCollection.id);
       await refreshOpen();
     } catch (cause) {
       toast(cause instanceof Error ? cause.message : 'Could not remove the item.');
@@ -153,12 +174,13 @@
     const reordered = [...openItems];
     [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
     openItems = reordered;
-    try { await api.reorderCollection(openCollection.id, reordered.map((item) => item.id)); }
+    try { await api.reorderCollection(openCollection.id, reordered.map((item) => item.id)); await invalidate.collection(openCollection.id); }
     catch (cause) { toast(cause instanceof Error ? cause.message : 'Could not reorder collection.'); await refreshOpen(); }
   }
 
   function addQueryChanged(next: string) {
     addItemQuery = next;
+    addSelection = new Set();
     if (searchTimer) clearTimeout(searchTimer);
     if (!next.trim()) { addResults = []; return; }
     searchTimer = setTimeout(async () => {
@@ -174,10 +196,10 @@
     editingDetails = false;
     openItems = [];
     addResults = [];
-    void loadCollections();
+    manageOrder = false;
+    addPickerOpen = false;
+    void $collectionsQuery.refetch();
   }
-
-  onMount(() => { void loadCollections(); });
 </script>
 
 {#snippet collectionCard(entry: Collection)}
@@ -218,12 +240,18 @@
       {:else}
         <div class="mt-1 flex flex-wrap items-center gap-2"><h1 class="text-lg font-medium tracking-[-0.01em]">{openCollection.name}</h1><button class="rounded px-2 py-1 text-[11px] text-text-secondary hover:bg-surface-2 hover:text-text-primary" onclick={startEditingDetails}>Edit details</button></div>
         {#if openCollection.description}<p class="mt-0.5 max-w-xl text-xs text-text-secondary">{openCollection.description}</p>{:else}<p class="mt-0.5 text-xs text-text-muted">No description yet.</p>{/if}
-        <p class="mt-1 text-[11px] text-text-muted">{openCollection.item_count} {openCollection.item_count === 1 ? 'item' : 'items'} · use the arrows to set reading order</p>
+        <p class="mt-1 text-[11px] text-text-muted">{openCollection.item_count} {openCollection.item_count === 1 ? 'book' : 'books'} · topic collection</p>
       {/if}
     </div>
 
-    <!-- Add from library -->
-    <form class="shrink-0" onsubmit={(event) => event.preventDefault()}>
+    <div class="flex flex-wrap gap-2 border-y border-border py-3">
+      <button class="ui-button-primary px-3 py-1.5 text-xs" onclick={() => (addPickerOpen = true)}>Add books</button>
+      <button class="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" class:bg-surface-2={manageOrder} onclick={() => (manageOrder = !manageOrder)}>{manageOrder ? 'Done arranging' : 'Arrange reading order'}</button>
+      {#if manageOrder}<span class="self-center text-[11px] text-text-muted">This sequence is saved automatically.</span>{/if}
+    </div>
+
+    {#if addPickerOpen}<form class="rounded-xl border border-accent/30 bg-surface-1 p-3 shadow-lg" onsubmit={(event) => event.preventDefault()}>
+      <div class="mb-2 flex items-center justify-between gap-3"><div><p class="text-sm font-medium">Add books</p><p class="text-[11px] text-text-muted">Search the library, select one or more, then add them together.</p></div><button class="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-2" onclick={() => (addPickerOpen = false)}>Close</button></div>
       <label class="sr-only" for="collection-add">Search library to add</label>
       <input
         id="collection-add"
@@ -241,14 +269,15 @@
               {#each addResults as result (result.id)}
                 <li class="flex items-center justify-between gap-3 px-1 py-2">
                   <span class="min-w-0 truncate text-xs">{result.title}</span>
-                  <button class="ui-button-primary shrink-0 px-2 py-1 text-[10px]" onclick={() => void addItem(result)}>Add</button>
+                  <label class="flex shrink-0 items-center gap-2 text-[11px] text-text-secondary"><input type="checkbox" checked={addSelection.has(result.id)} onchange={() => toggleAddSelection(result)} /> Select</label>
                 </li>
               {/each}
             </ul>
           {/if}
         </div>
       {/if}
-    </form>
+      <div class="mt-3 flex justify-end gap-2"><button class="rounded px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" onclick={() => (addPickerOpen = false)}>Cancel</button><button class="ui-button-primary px-3 py-1.5 text-xs disabled:opacity-50" disabled={!addSelection.size} onclick={() => void addSelectedItems()}>Add {addSelection.size || ''} selected</button></div>
+    </form>{/if}
 
     {#if loadingItems}
       <div class="book-grid" aria-hidden="true">
@@ -265,10 +294,10 @@
     {:else}
       <section class="book-grid min-h-0">
         {#each openItems as item, index (item.id)}
-          <div>
+          <div class="relative">
+            {#if manageOrder}<span class="absolute left-2 top-2 z-10 rounded bg-surface-0/90 px-2 py-1 text-[11px] font-medium tabular-nums text-text-secondary">{index + 1}</span>{/if}
             <BookCard {item} isSelected={false} query="" onClick={(entry) => void goto(`/reader/${entry.id}?returnTo=${encodeURIComponent('/collections')}`)} />
-            <div class="mt-1 flex gap-1"><button class="flex-1 rounded py-1 text-center text-[10px] text-text-muted hover:bg-surface-2 disabled:opacity-30" disabled={index === 0} title="Move earlier" onclick={() => void moveItem(index, -1)}>↑ Earlier</button><button class="flex-1 rounded py-1 text-center text-[10px] text-text-muted hover:bg-surface-2 disabled:opacity-30" disabled={index === openItems.length - 1} title="Move later" onclick={() => void moveItem(index, 1)}>Later ↓</button></div>
-            <button class="mt-1 w-full rounded py-1 text-center text-[10px] text-text-muted transition-colors hover:text-error" onclick={() => void removeItem(item)}>Remove</button>
+            {#if manageOrder}<div class="mt-1 flex gap-1"><button class="flex-1 rounded py-1 text-center text-[10px] text-text-muted hover:bg-surface-2 disabled:opacity-30" disabled={index === 0} title="Move earlier" onclick={() => void moveItem(index, -1)}>↑ Earlier</button><button class="flex-1 rounded py-1 text-center text-[10px] text-text-muted hover:bg-surface-2 disabled:opacity-30" disabled={index === openItems.length - 1} title="Move later" onclick={() => void moveItem(index, 1)}>Later ↓</button></div><button class="mt-1 w-full rounded py-1 text-center text-[10px] text-text-muted transition-colors hover:text-error" onclick={() => void removeItem(item)}>Remove</button>{/if}
           </div>
         {/each}
       </section>

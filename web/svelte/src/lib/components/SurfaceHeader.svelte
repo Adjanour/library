@@ -1,8 +1,8 @@
 <script lang="ts">
-  let { title, theme, onToggleTheme, onToggleSidebar, sidebarCollapsed = false, onQuit, onScan, scanning = false }:
-    { title: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onToggleSidebar?: () => void; sidebarCollapsed?: boolean; onQuit?: () => void; onScan?: () => void; scanning?: boolean } = $props();
+  let { title, isCatalog = false, theme, onToggleTheme, onToggleSidebar, sidebarCollapsed = false, onQuit, onScan, scanning = false }:
+    { title: string; isCatalog?: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onToggleSidebar?: () => void; sidebarCollapsed?: boolean; onQuit?: () => void; onScan?: () => void; scanning?: boolean } = $props();
 </script>
-<header class="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-surface-0/95 px-6 py-4 backdrop-blur">
+<header class="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-surface-0/95 px-6 py-4 backdrop-blur" class:catalog-chrome={isCatalog}>
   <div class="flex items-center gap-2.5">
     {#if onToggleSidebar}
       <button
@@ -17,7 +17,7 @@
         </svg>
       </button>
     {/if}
-    <h1 class="text-lg font-medium tracking-[-0.015em]">{title}</h1>
+    <h1 class="text-lg font-medium tracking-[-0.015em]" class:catalog-title={isCatalog}>{title}</h1>
   </div>
   <div class="flex items-center gap-2">
     <a class="inline-flex h-8 items-center rounded-lg border border-border px-3 text-xs text-text-secondary hover:bg-surface-2" href="/library">⌘K Search</a>
@@ -37,3 +37,25 @@
     {/if}
   </div>
 </header>
+
+<style>
+  .catalog-chrome {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    padding-inline: 1rem;
+  }
+  @media (min-width: 48rem) {
+    .catalog-chrome { padding-inline: 1.75rem; }
+  }
+  .catalog-chrome :is(a, button) {
+    white-space: nowrap;
+    font-size: 0.75rem;
+  }
+  .catalog-title {
+    font-family: var(--font-sans);
+    font-size: clamp(1.25rem, 2vw, 1.75rem);
+    font-weight: 600;
+    line-height: 1.2;
+  }
+</style>

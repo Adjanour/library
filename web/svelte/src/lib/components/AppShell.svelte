@@ -4,12 +4,14 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
+  import { invalidate } from '$lib/queryInvalidation';
 import { reducedMotion } from '$lib/motion';
   import { toast } from '$lib/toast.svelte';
   import AppSidebar from './AppSidebar.svelte';
   import CommandPalette from './CommandPalette.svelte';
   import SurfaceHeader from './SurfaceHeader.svelte';
   let { title = 'Library', children } = $props<{ title?: string; children: () => unknown }>();
+  const isCatalog = $derived(page.url.pathname.startsWith('/library'));
   let showPalette = $state(false);
   let isMac = $state(true);
   let sidebarWidth = $state(256);
@@ -25,8 +27,8 @@ import { reducedMotion } from '$lib/motion';
     scanning = true;
     try {
       const result = await api.scan();
+      await invalidate.scan();
       toast(`Scan complete · ${result.indexed} catalog items updated`);
-      window.location.reload();
     } catch {
       scanning = false;
       toast('Scan failed. Check Diagnostics for details.');
@@ -125,8 +127,8 @@ import { reducedMotion } from '$lib/motion';
           in:fly={{ y: 12, duration: reducedMotion() ? 0 : 260 }}
           out:fade={{ duration: reducedMotion() ? 0 : 120 }}
         >
-          <SurfaceHeader {title} {theme} {sidebarCollapsed} {scanning} onToggleTheme={toggleTheme} onToggleSidebar={toggleSidebar} onScan={scanLibrary} onQuit={quitApp} />
-          {#if page.url.pathname.startsWith('/library')}
+          <SurfaceHeader {title} {isCatalog} {theme} {sidebarCollapsed} {scanning} onToggleTheme={toggleTheme} onToggleSidebar={toggleSidebar} onScan={scanLibrary} onQuit={quitApp} />
+          {#if isCatalog}
             <!-- The catalog lays itself out: filters stay put, only the list scrolls. -->
             <div class="min-h-0 flex-1 overflow-hidden">{@render children()}</div>
           {:else}

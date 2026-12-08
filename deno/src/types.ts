@@ -47,6 +47,12 @@ export interface Item {
   missing_at?: string | null;
   ignored?: number;
   metadata_evidence?: MetadataEvidence[];
+  /** Semantic kind; `type` remains the reader/file compatibility field. */
+  work_type?: "book" | "paper" | "thesis" | "needs_review";
+  managed?: number;
+  source_path?: string;
+  organization_status?: "unorganized" | "planned" | "managed" | "needs_review";
+  enrichment_attempted_at?: string | null;
 }
 
 export interface ItemUpdate {

@@ -51,7 +51,7 @@ Deno.test("legacy database migrates idempotently and keeps a backup", async () =
   const version = db.connection.prepare("PRAGMA user_version").get() as {
     user_version: number;
   };
-  assertEquals(version.user_version, 11);
+  assertEquals(version.user_version, 12);
   const item = db.getItem(1);
   assert(item.ok);
   if (item.ok) {
@@ -80,7 +80,7 @@ Deno.test("legacy database migrates idempotently and keeps a backup", async () =
     .get() as {
       user_version: number;
     };
-  assertEquals(againVersion.user_version, 11);
+  assertEquals(againVersion.user_version, 12);
   assertEquals(again.getItem(1).ok, true);
   again.close();
 
@@ -860,6 +860,8 @@ Deno.test("atomic progress cannot undo a finished book", () => {
     current_page: 20,
     total_pages: 20,
   });
+  assertEquals(db.getReadingProgress(1)?.status, "reading");
+  db.finishReading(1);
   const stale = db.recordReadingProgress(1, {
     progress_percent: 80,
     current_page: 16,

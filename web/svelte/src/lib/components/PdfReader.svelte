@@ -1,15 +1,22 @@
 <script lang="ts">
-    import { onMount, onDestroy } from "svelte";
+    import { onMount, onDestroy, tick } from "svelte";
+    import ReaderWorkspace from "$lib/components/ReaderWorkspace.svelte";
     import { api } from "$lib/api";
+    import { invalidate } from "$lib/queryInvalidation";
+    import { queryClient } from "$lib/queryClient";
+    import { runtimeQueries } from "$lib/runtimeQueries";
+    import { startPerformanceJourney, recordPerformanceTrace, markPerformanceWorkflow } from "$lib/performanceTrace";
     import { DEFAULT_READER_PREFERENCES, loadReaderPreferences } from "$lib/readerPreferences";
     import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
     let {
         item,
+        onClose,
         onReady,
         onProgress,
     }: {
         item: { id: number; title: string; filename: string };
+        onClose: () => void;
         onReady?: (totalPages: number) => void;
         onProgress?: (currentPage: number, totalPages: number) => void;
     } = $props();
@@ -21,14 +28,21 @@
     let error = $state("");
     let totalPages = $state(0);
     let currentPage = $state(1);
-    const DEFAULT_SCALE = DEFAULT_READER_PREFERENCES.pdfZoom;
-    let scalePct = $state(DEFAULT_SCALE);
+    let defaultScale = $state(DEFAULT_READER_PREFERENCES.pdfZoom);
+    let scalePct = $state(DEFAULT_READER_PREFERENCES.pdfZoom);
+    let zoomMode = $state("");
+    let searchInput = $state<HTMLInputElement>();
+    let searchButton = $state<HTMLButtonElement>();
     let showSearch = $state(false);
     let searchQuery = $state("");
     let matchCurrent = $state(0);
     let matchTotal = $state(0);
-    let showToc = $state(false);
-    let showBookmarks = $state(false);
+    let noMatches = $state(false);
+    let panel = $state<"contents" | "bookmarks" | null>(null);
+    const panelId = $props.id();
+    let panelTitle = $derived(panel === "bookmarks" ? "Bookmarks" : "Contents");
+    let contentsButton = $state<HTMLButtonElement>();
+    let panelCloseButton = $state<HTMLButtonElement>();
     let outline = $state<{ title: string; dest: any; depth: number }[]>([]);
     let bookmarks = $state<{ id: number; location: string; label: string; percent: number }[]>([]);
 
@@ -42,6 +56,7 @@
     let pdfDoc: any = null;
     let loadingTask: any = null;
     let progressTimer: ReturnType<typeof setTimeout> | null = null;
+    let resizeObserver: ResizeObserver | null = null;
     let searchDebounce: ReturnType<typeof setTimeout> | null = null;
 
     function createRangeTransport(BaseTransport: any, fileUrl: string, length: number, initialData: Uint8Array) {
@@ -52,12 +67,15 @@
                 super(length, initialData);
             }
             async requestDataRange(begin: number, end: number) {
+                const started = performance.now();
                 const res = await fetch(this._tUrl, {
                     headers: { Range: `bytes=${begin}-${end - 1}` },
                     signal: this._tCtrl.signal,
                 });
                 if (res.status !== 206) throw new Error(`Range request failed: HTTP ${res.status}`);
-                this.onDataRange(begin, new Uint8Array(await res.arrayBuffer()));
+                const data = new Uint8Array(await res.arrayBuffer());
+                recordPerformanceTrace({ kind: "stage", journey: "pdf", name: "pdf · range transfer", duration: performance.now() - started, bytes: data.byteLength });
+                this.onDataRange(begin, data);
             }
             abort() {
                 try { this._tCtrl.abort(); } catch {}
@@ -67,27 +85,31 @@
         return new Transport();
     }
 
+    function syncProgress() {
+        progressTimer = null;
+        const percent = totalPages > 0 ? Math.round((currentPage / totalPages) * 100) : 0;
+        if (mounted) onProgress?.(currentPage, totalPages);
+        api.updateProgress(item.id, {
+            current_page: currentPage,
+            total_pages: totalPages,
+            progress_percent: percent,
+            location: `pdf-page:${currentPage}`,
+        })
+            .then(() => invalidate.reading(item.id))
+            .catch(() => {});
+    }
+
     function queueProgressSync() {
+        try {
+            localStorage.setItem(`library:pdf-page:${item.id}`, String(currentPage));
+        } catch {}
         if (progressTimer) clearTimeout(progressTimer);
-        progressTimer = setTimeout(() => {
-            const percent = totalPages > 0 ? Math.round((currentPage / totalPages) * 100) : 0;
-            try {
-                localStorage.setItem(`library:pdf-page:${item.id}`, String(currentPage));
-            } catch {}
-            onProgress?.(currentPage, totalPages);
-            api.updateProgress(item.id, {
-                current_page: currentPage,
-                total_pages: totalPages,
-                progress_percent: percent,
-                location: `pdf-page:${currentPage}`,
-            })
-                .catch(() => {});
-        }, 500);
+        progressTimer = setTimeout(syncProgress, 500);
     }
 
     function goToPage(n: number) {
         if (!pdfViewer || totalPages === 0) return;
-        pdfViewer.currentPageNumber = Math.max(1, Math.min(totalPages, n));
+        pdfViewer.currentPageNumber = Math.max(1, Math.min(totalPages, Math.trunc(n)));
     }
     function nextPage() {
         goToPage(currentPage + 1);
@@ -113,8 +135,7 @@
     }
     function resetZoom() {
         if (!pdfViewer) return;
-        pdfViewer.currentScaleValue = DEFAULT_SCALE / 100;
-        scalePct = DEFAULT_SCALE;
+        pdfViewer.currentScaleValue = defaultScale / 100;
     }
     const bookmarkLocation = () => `pdf-page:${currentPage}`;
     const bookmarked = () => bookmarks.some((bookmark) => bookmark.location === bookmarkLocation());
@@ -133,15 +154,18 @@
         await api.removeBookmark(item.id, location);
         bookmarks = bookmarks.filter((bookmark) => bookmark.location !== location);
     }
-    function openBookmark(location: string) {
+    async function openBookmark(location: string) {
         const page = Number(location.match(/^pdf-page:(\d+)$/)?.[1]);
+        await closePanel();
         if (page) goToPage(page);
-        showBookmarks = false;
     }
 
     function runSearch() {
         if (!eventBus) return;
-        if (!searchQuery) {
+        if (!searchQuery.trim()) {
+            matchCurrent = 0;
+            matchTotal = 0;
+            noMatches = false;
             eventBus.dispatch("findbarclose", {});
             return;
         }
@@ -149,7 +173,7 @@
         // executeCommand method): type "" starts a search, "again" repeats it.
         eventBus.dispatch("find", {
             type: "",
-            query: searchQuery,
+            query: searchQuery.trim(),
             caseSensitive: false,
             entireWord: false,
             highlightAll: true,
@@ -159,7 +183,7 @@
     function findNext() {
         eventBus?.dispatch("find", {
             type: "again",
-            query: searchQuery,
+            query: searchQuery.trim(),
             caseSensitive: false,
             entireWord: false,
             highlightAll: true,
@@ -169,7 +193,7 @@
     function findPrev() {
         eventBus?.dispatch("find", {
             type: "again",
-            query: searchQuery,
+            query: searchQuery.trim(),
             caseSensitive: false,
             entireWord: false,
             highlightAll: true,
@@ -177,6 +201,9 @@
         });
     }
     function onSearchInput() {
+        matchCurrent = 0;
+        matchTotal = 0;
+        noMatches = false;
         if (searchDebounce) clearTimeout(searchDebounce);
         searchDebounce = setTimeout(runSearch, 300);
     }
@@ -196,50 +223,91 @@
     async function goToOutlineEntry(dest: any) {
         if (!dest || !linkService) return;
         try {
+            await closePanel();
             await linkService.goToDestination(dest);
-            showToc = false;
         } catch {}
     }
 
+    async function closePanel() {
+        const wasContents = panel === "contents";
+        panel = null;
+        await tick();
+        if (wasContents) contentsButton?.focus({ preventScroll: true });
+    }
+
+    async function togglePanel(next: "contents" | "bookmarks") {
+        if (panel === next) {
+            await closePanel();
+            return;
+        }
+        panel = next;
+        if (next === "contents") {
+            await tick();
+            panelCloseButton?.focus();
+        }
+    }
+
+    async function toggleSearch() {
+        showSearch = !showSearch;
+        if (showSearch) {
+            await tick();
+            searchInput?.focus();
+            runSearch();
+        } else {
+            if (searchDebounce) clearTimeout(searchDebounce);
+            eventBus?.dispatch("findbarclose", {});
+            searchButton?.focus();
+        }
+    }
+
     function onKey(e: KeyboardEvent) {
-        const target = e.target as HTMLElement | null;
-        if (target?.matches("input, select, textarea, [contenteditable='true']")) return;
-        if (e.key === "ArrowRight") {
+        if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key === "Escape") {
             e.preventDefault();
-            nextPage();
-        } else if (e.key === "ArrowLeft") {
-            e.preventDefault();
-            prevPage();
-        } else if (e.key === "+" || e.key === "=") {
-            e.preventDefault();
-            zoomIn();
-        } else if (e.key === "-") {
-            e.preventDefault();
-            zoomOut();
-        } else if (e.key === "0") {
-            e.preventDefault();
-            resetZoom();
-        } else if (e.key.toLowerCase() === "t" && !loading) {
-            e.preventDefault();
-            showToc = !showToc;
+            if (showSearch) void toggleSearch();
+            else if (panel) void closePanel();
+            else onClose();
+            return;
+        }
+        if (loading || error || (e.target as Element | null)?.closest?.("input, select, textarea, [contenteditable], button, a")) return;
+        switch (e.key.toLowerCase()) {
+            case "arrowright": e.preventDefault(); nextPage(); break;
+            case "arrowleft": e.preventDefault(); prevPage(); break;
+            case "+":
+            case "=": e.preventDefault(); zoomIn(); break;
+            case "-": e.preventDefault(); zoomOut(); break;
+            case "0": e.preventDefault(); resetZoom(); break;
+            case "t": if (!e.repeat) togglePanel("contents"); break;
         }
     }
 
     onMount(async () => {
+        markPerformanceWorkflow("PDF open");
+        const profile = startPerformanceJourney("pdf");
+        profile.stage("mounted");
         window.addEventListener("keydown", onKey);
-        bookmarks = await api.bookmarks(item.id).catch(() => []);
-        const appSettings = await api.settings().catch(() => null);
-        scalePct = appSettings?.reading_preferences?.pdfZoom ?? loadReaderPreferences().pdfZoom;
-        if (!container || !viewerEl) return;
+        const readerState = Promise.all([
+            api.bookmarks(item.id).catch(() => []),
+            api.settings().catch(() => null),
+            queryClient.fetchQuery(runtimeQueries.readingProgress(item.id)).catch(() => null),
+        ]);
         try {
             const pdfjsLib = await import("pdfjs-dist");
             // pdf_viewer.mjs is a webpack bundle that reads its pdf.js
             // symbols from `globalThis.pdfjsLib`, so it must be set before
             // the viewer module is evaluated.
             (globalThis as any).pdfjsLib = pdfjsLib;
-            const viewerLib = await import("pdfjs-dist/web/pdf_viewer.mjs");
-            await import("pdfjs-dist/web/pdf_viewer.css");
+            const [viewerLib] = await Promise.all([
+                import("pdfjs-dist/web/pdf_viewer.mjs"),
+                import("pdfjs-dist/web/pdf_viewer.css"),
+            ]);
+            profile.stage("PDF engine ready");
+            const [savedBookmarks, appSettings, savedProgress] = await readerState;
             if (!mounted || !container || !viewerEl) return;
+            bookmarks = savedBookmarks;
+            defaultScale = appSettings?.reading_preferences?.pdfZoom ?? loadReaderPreferences().pdfZoom;
+            scalePct = defaultScale;
+            profile.stage("reader state ready");
             pdfjs = pdfjsLib;
             viewerMod = viewerLib;
             pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -263,26 +331,43 @@
                 annotationMode: pdfjs.AnnotationMode.ENABLE_FORMS,
             });
             linkService.setViewer(pdfViewer);
+            resizeObserver = new ResizeObserver(() => {
+                if (!loading && (zoomMode === "page-width" || zoomMode === "page-fit")) {
+                    pdfViewer.currentScaleValue = zoomMode;
+                }
+            });
+            resizeObserver.observe(container);
             findController.onIsPageVisible = (pageNumber: number) =>
                 pdfViewer._getVisiblePages().ids.has(pageNumber);
 
             eventBus.on("pagesinit", () => {
                 if (!mounted) return;
-                pdfViewer.currentScaleValue = DEFAULT_SCALE / 100;
+                resetZoom();
                 // Pages are only navigable after init; seeking earlier is
                 // rejected by PDFViewer, so restore the position here.
                 if (pendingStartPage > 1 && pendingStartPage <= pdfViewer.pagesCount) {
                     pdfViewer.currentPageNumber = pendingStartPage;
                 }
+                loading = false;
+                onReady?.(totalPages);
+                queueProgressSync();
+                profile.stage("pages initialized");
             });
             eventBus.on("pagechanging", (e: { pageNumber?: number }) => {
                 if (!mounted || typeof e?.pageNumber !== "number") return;
                 currentPage = e.pageNumber;
                 queueProgressSync();
             });
-            eventBus.on("scalechanging", (e: { scale?: number }) => {
+            let firstPageRendered = false;
+            eventBus.on("pagerendered", (e: { cssTransform?: boolean; error?: unknown }) => {
+                if (!mounted || firstPageRendered || e.cssTransform || e.error) return;
+                firstPageRendered = true;
+                profile.stage("first page frame ready");
+            });
+            eventBus.on("scalechanging", (e: { scale?: number; presetValue?: string }) => {
                 if (!mounted || typeof e?.scale !== "number") return;
                 scalePct = Math.round(e.scale * 100);
+                zoomMode = e.presetValue ?? "";
             });
             const onMatches = (e: { matchesCount?: { current?: number; total?: number } }) => {
                 if (!mounted) return;
@@ -290,21 +375,26 @@
                 matchTotal = e?.matchesCount?.total ?? 0;
             };
             eventBus.on("updatefindmatchescount", onMatches);
-            eventBus.on("updatefindcontrolstate", onMatches);
+            eventBus.on("updatefindcontrolstate", (e: { state: number; rawQuery?: string; matchesCount?: { current?: number; total?: number } }) => {
+                if (!mounted || e.rawQuery !== searchQuery.trim()) return;
+                onMatches(e);
+                noMatches = e.state === viewerMod.FindState.NOT_FOUND;
+            });
 
             // Restore position: localStorage is a fast cache, then durable
             // SQLite progress provides the cross-origin fallback.
-            let startPage = 1;
+            let startPage = 0;
             try {
                 const saved = parseInt(localStorage.getItem(`library:pdf-page:${item.id}`) || "", 10);
                 if (Number.isFinite(saved) && saved > 0) startPage = saved;
             } catch {}
             try {
-                const progress = await api.readingProgress(item.id);
-                const durablePage = Number(progress?.location?.match(/^pdf-page:(\d+)$/)?.[1] || 0);
-                if (startPage <= 1 && durablePage > 0) startPage = durablePage;
-                if (startPage <= 1 && progress?.current_page > 0) startPage = progress.current_page;
+                const durablePage = Number(savedProgress?.location?.match(/^pdf-page:(\d+)$/)?.[1] || 0);
+                const savedPage = savedProgress?.current_page ?? 0;
+                if (startPage === 0 && durablePage > 0) startPage = durablePage;
+                if (startPage === 0 && savedPage > 0) startPage = savedPage;
             } catch {}
+            profile.stage("position restored");
 
             const fileUrl = `/api/file/${item.id}`;
             // Open through a custom range transport: pdf.js otherwise starts
@@ -326,6 +416,7 @@
             } catch {
                 transport = null;
             }
+            profile.stage("initial range ready");
             if (!mounted) return;
             const docParams = {
                 // Large blocks: the worker rounds its range requests to this
@@ -344,20 +435,16 @@
                       disableStream: true,
                   });
             pdfDoc = await loadingTask.promise;
+            profile.stage("document parsed");
             if (!mounted) return;
             totalPages = pdfDoc.numPages;
             pendingStartPage = startPage > 1 && startPage <= totalPages ? startPage : 1;
             pdfViewer.setDocument(pdfDoc);
             linkService.setDocument(pdfDoc, null);
             findController.setDocument(pdfDoc);
-            try {
-                outline = flattenOutline(await pdfDoc.getOutline(), 0, []);
-            } catch {
-                outline = [];
-            }
-            loading = false;
-            onReady?.(totalPages);
-            queueProgressSync();
+            void pdfDoc.getOutline()
+                .then((entries: any[]) => { outline = flattenOutline(entries, 0, []); profile.stage("outline ready"); })
+                .catch(() => { outline = []; });
         } catch (e) {
             if (!mounted) return;
             loading = false;
@@ -368,7 +455,11 @@
     onDestroy(() => {
         mounted = false;
         window.removeEventListener("keydown", onKey);
-        if (progressTimer) clearTimeout(progressTimer);
+        resizeObserver?.disconnect();
+        if (progressTimer) {
+            clearTimeout(progressTimer);
+            syncProgress();
+        }
         if (searchDebounce) clearTimeout(searchDebounce);
         try {
             pdfViewer?.setDocument(null);
@@ -386,12 +477,12 @@
 
 <div class="flex flex-col h-full min-h-0 bg-surface-0">
     <!-- PDF toolbar -->
-    <div class="flex items-center gap-1.5 px-3 py-1.5 border-b border-border bg-surface-1 shrink-0 text-xs">
+    <div class="pdf-controls flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border bg-surface-1 shrink-0 text-xs">
         <button
             class="p-1.5 rounded hover:bg-surface-3 transition-colors disabled:opacity-30"
             title="Previous page (←)"
             aria-label="Previous PDF page"
-            disabled={loading || currentPage <= 1}
+            disabled={loading || !!error || currentPage <= 1}
             onclick={prevPage}
         >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6" /></svg>
@@ -404,7 +495,12 @@
                 max={totalPages || 1}
                 value={currentPage}
                 aria-label="PDF page number"
-                onchange={(e) => goToPage(parseInt(e.currentTarget.value, 10) || 1)}
+                disabled={loading || !!error}
+                onchange={(e) => {
+                    goToPage(e.currentTarget.valueAsNumber || 1);
+                    e.currentTarget.value = String(currentPage);
+                }}
+                onkeydown={(e) => { if (e.key === "Enter" && !e.isComposing) e.currentTarget.blur(); }}
             />
             <span class="text-text-muted tabular-nums">/ {totalPages || "…"}</span>
         </div>
@@ -412,56 +508,63 @@
             class="p-1.5 rounded hover:bg-surface-3 transition-colors disabled:opacity-30"
             title="Next page (→)"
             aria-label="Next PDF page"
-            disabled={loading || (totalPages > 0 && currentPage >= totalPages)}
+            disabled={loading || !!error || (totalPages > 0 && currentPage >= totalPages)}
             onclick={nextPage}
         >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6" /></svg>
         </button>
 
-        <div class="w-px h-5 bg-border mx-1 shrink-0"></div>
 
-        <button class="w-7 h-7 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Zoom out (−)" aria-label="Zoom out" disabled={loading} onclick={zoomOut}>−</button>
+
+        <button class="w-7 h-7 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Zoom out (−)" aria-label="Zoom out" disabled={loading || !!error} onclick={zoomOut}>−</button>
         <span class="w-12 text-center text-text-secondary tabular-nums">{scalePct}%</span>
-        <button class="w-7 h-7 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Zoom in (+)" aria-label="Zoom in" disabled={loading} onclick={zoomIn}>+</button>
-        <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30 tabular-nums" title="Reset zoom to 120% (0)" disabled={loading} onclick={resetZoom}>120</button>
-        <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Fit to width" disabled={loading} onclick={fitWidth}>Width</button>
-        <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Fit whole page" disabled={loading} onclick={fitPage}>Page</button>
+        <button class="w-7 h-7 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Zoom in (+)" aria-label="Zoom in" disabled={loading || !!error} onclick={zoomIn}>+</button>
+        <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30 tabular-nums" title={`Reset zoom to ${defaultScale}% (0)`} aria-label="Reset PDF zoom" disabled={loading || !!error} onclick={resetZoom}>{defaultScale}%</button>
+        <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Fit to width" aria-pressed={zoomMode === "page-width"} disabled={loading || !!error} onclick={fitWidth}>Width</button>
+        <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Fit whole page" aria-pressed={zoomMode === "page-fit"} disabled={loading || !!error} onclick={fitPage}>Page</button>
 
-        <div class="w-px h-5 bg-border mx-1 shrink-0"></div>
+
 
         <button
             class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0"
-            class:bg-surface-3={showToc}
+            aria-expanded={panel === "contents"}
+            aria-controls={panel === "contents" ? panelId : undefined}
+            bind:this={contentsButton}
             title="Contents (T)"
             aria-label="Table of contents"
-            disabled={loading}
-            onclick={() => (showToc = !showToc)}
+            disabled={loading || !!error}
+            onclick={() => togglePanel("contents")}
         >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="20" y2="18" /></svg>
         </button>
-        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:bg-surface-3={showBookmarks} class:text-accent={bookmarked()} title={bookmarked() ? "Remove bookmark" : "Add bookmark"} aria-label={bookmarked() ? "Remove bookmark" : "Add bookmark"} disabled={loading} onclick={() => void toggleBookmark()}>
+        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:text-accent={bookmarked()} title={bookmarked() ? "Remove bookmark" : "Add bookmark"} aria-label={bookmarked() ? "Remove bookmark" : "Add bookmark"} disabled={loading || !!error} onclick={() => void toggleBookmark()}>
             <svg viewBox="0 0 24 24" width="16" height="16" fill={bookmarked() ? "currentColor" : "none"} stroke="currentColor" stroke-width="2"><path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-3-6 3V4z" /></svg>
         </button>
-        <button class="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-3" class:bg-surface-3={showBookmarks} title="Show bookmarks" aria-label="Show PDF bookmarks" onclick={() => showBookmarks = !showBookmarks}>Saved {bookmarks.length}</button>
+        <button class="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-3" aria-expanded={panel === "bookmarks"} disabled={loading || !!error} title="Show bookmarks" aria-label="Show PDF bookmarks" onclick={() => togglePanel("bookmarks")}>Saved {bookmarks.length}</button>
         <button
             class="p-1.5 rounded hover:bg-surface-3 transition-colors"
-            class:bg-surface-3={showSearch}
+            aria-expanded={showSearch}
+            disabled={loading || !!error}
+            bind:this={searchButton}
             title="Search in document"
             aria-label="Search in PDF"
-            onclick={() => (showSearch = !showSearch)}
+            onclick={toggleSearch}
         >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.5" y2="16.5" /></svg>
         </button>
-        {#if showSearch}
+    </div>
+    {#if showSearch}
+        <div class="pdf-controls flex items-center gap-2 border-b border-border bg-surface-1 px-3 py-1.5 text-xs">
             <input
-                class="flex-1 min-w-24 px-2 py-1 bg-surface-2 border border-border rounded outline-none"
+                bind:this={searchInput}
+                class="flex-1 min-w-0 px-2 py-1 bg-surface-2 border border-border rounded outline-none"
                 type="search"
                 placeholder="Search…"
                 aria-label="Search PDF text"
                 bind:value={searchQuery}
                 oninput={onSearchInput}
                 onkeydown={(e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" && !e.isComposing) {
                         e.preventDefault();
                         if (e.shiftKey) findPrev();
                         else if (matchTotal > 0) findNext();
@@ -469,52 +572,54 @@
                     }
                 }}
             />
-            {#if matchTotal > 0}
-                <span class="text-text-muted tabular-nums shrink-0">{matchCurrent}/{matchTotal}</span>
+            {#if noMatches}
+                <span role="status" class="text-text-muted">No matches</span>
+            {:else if matchTotal > 0}
+                <span role="status" class="text-text-muted tabular-nums shrink-0">{matchCurrent}/{matchTotal}</span>
                 <button class="p-1 rounded hover:bg-surface-3" title="Previous match (Shift+Enter)" aria-label="Previous match" onclick={findPrev}>↑</button>
                 <button class="p-1 rounded hover:bg-surface-3" title="Next match (Enter)" aria-label="Next match" onclick={findNext}>↓</button>
             {/if}
-        {/if}
-    </div>
+        </div>
+    {/if}
 
-    <!-- Virtualized page viewport (pdf.js requires absolute positioning) -->
-    <div class="flex-1 min-h-0 relative bg-surface-0">
-        {#if showToc || showBookmarks}
-            <aside class="absolute top-0 bottom-0 left-0 z-30 w-80 max-w-[88vw] border-r border-border bg-surface-1 shadow-2xl flex flex-col">
+    {#snippet panelContent()}
                 <div class="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
                     <div>
-                        <div class="text-sm font-medium">{showBookmarks ? 'Bookmarks' : 'Contents'}</div>
-                        <div class="text-[10px] text-text-muted">{showBookmarks ? `${bookmarks.length} saved` : `${outline.length} sections`}</div>
+                        <div class="text-sm font-medium">{panelTitle}</div>
+                        <div class="text-[10px] text-text-muted">{panel === 'bookmarks' ? `${bookmarks.length} saved` : `${outline.length} sections`}</div>
                     </div>
-                    <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" onclick={() => { showToc = false; showBookmarks = false; }}>
+                    <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" bind:this={panelCloseButton} onclick={closePanel}>
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
                     </button>
                 </div>
                 <div class="overflow-y-auto p-2">
-                    {#if showBookmarks && bookmarks.length === 0}
+                    {#if panel === 'bookmarks' && bookmarks.length === 0}
                         <div class="p-4 text-xs text-text-muted">Save the current page with the bookmark button.</div>
-                    {:else if !showBookmarks && outline.length === 0}
+                    {:else if panel === 'contents' && outline.length === 0}
                         <div class="p-4 text-xs text-text-muted">This document does not provide a table of contents.</div>
-                    {:else if showBookmarks}
+                    {:else if panel === 'bookmarks'}
                         {#each bookmarks as bookmark}
                             <div class="group flex items-center gap-1 rounded hover:bg-surface-3"><button class="min-w-0 flex-1 px-3 py-2 text-left text-xs text-text-secondary hover:text-text-primary" onclick={() => openBookmark(bookmark.location)}><div>{bookmark.label}</div><div class="mt-0.5 text-[10px] text-text-muted">{bookmark.percent}%</div></button><button class="p-2 text-text-muted hover:text-error" title="Remove bookmark" aria-label={`Remove ${bookmark.label}`} onclick={() => void removeBookmark(bookmark.location)}>×</button></div>
                         {/each}
                     {:else}
+                        <nav aria-label="Document sections">
                         {#each outline as entry}
                             {#if entry.dest}
                                 <button
-                                    class="w-full text-left px-3 py-2 rounded text-xs text-text-secondary hover:bg-surface-3 hover:text-text-primary transition-colors truncate"
-                                    style="padding-left: {0.75 + entry.depth * 1}rem"
+                                    class="w-full text-left px-3 py-2 rounded text-xs text-text-secondary hover:bg-surface-3 hover:text-text-primary transition-colors wrap-anywhere"
+                                    style:padding-inline-start={`${0.75 + Math.min(entry.depth, 5) * 0.75}rem`}
                                     title={entry.title}
                                     onclick={() => goToOutlineEntry(entry.dest)}>{entry.title}</button>
                             {:else}
-                                <div class="px-3 py-2 text-xs text-text-muted truncate" style="padding-left: {0.75 + entry.depth * 1}rem" title={entry.title}>{entry.title}</div>
+                                <div class="px-3 py-2 text-xs text-text-muted wrap-anywhere" style:padding-inline-start={`${0.75 + Math.min(entry.depth, 5) * 0.75}rem`} title={entry.title}>{entry.title}</div>
                             {/if}
                         {/each}
+                        </nav>
                     {/if}
                 </div>
-            </aside>
-        {/if}
+    {/snippet}
+
+    <ReaderWorkspace panel={panel ? panelContent : undefined} {panelId} {panelTitle} onDismiss={closePanel}>
         {#if error}
             <div class="absolute inset-0 flex flex-col items-center justify-center text-error text-sm p-8 text-center gap-2">
                 <div>Unable to load this PDF.</div>
@@ -526,7 +631,7 @@
         <div bind:this={container} class="absolute inset-0 overflow-auto">
             <div bind:this={viewerEl} class="pdfViewer"></div>
         </div>
-    </div>
+    </ReaderWorkspace>
 </div>
 
 <style>
@@ -536,5 +641,20 @@
        page sizes, so no intrinsic-size guess is needed. */
     :global(.pdfViewer .page) {
         content-visibility: auto;
+    }
+
+    .pdf-controls :global(button), .pdf-controls :global(input) {
+        min-width: 24px;
+        min-height: 24px;
+    }
+    .pdf-controls :global([aria-pressed="true"]), .pdf-controls :global([aria-expanded="true"]) {
+        background: var(--color-surface-3);
+        box-shadow: inset 0 0 0 1px var(--color-text-muted);
+    }
+    @media (pointer: coarse) {
+        .pdf-controls :global(button), .pdf-controls :global(input) {
+            min-width: 44px;
+            min-height: 44px;
+        }
     }
 </style>

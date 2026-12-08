@@ -1,33 +1,35 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { createMutation, createQuery } from '@tanstack/svelte-query';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import Skeleton from '$lib/components/Skeleton.svelte';
   import { api, type ReadingQueueItem } from '$lib/api';
+  import { invalidate } from '$lib/queryInvalidation';
+  import { runtimeQueries } from '$lib/runtimeQueries';
   import { toast } from '$lib/toast.svelte';
 
-  let queue = $state<ReadingQueueItem[]>([]);
-  let loading = $state(true);
-  let error = $state('');
-
-  async function load() {
-    loading = true;
-    try { queue = await api.readingQueue(); error = ''; }
-    catch (cause) { error = cause instanceof Error ? cause.message : 'Could not load the queue.'; }
-    finally { loading = false; }
-  }
+  const queueQuery = createQuery(runtimeQueries.queue());
+  const queue = $derived($queueQuery.data ?? []);
+  const loading = $derived($queueQuery.isPending);
+  const error = $derived($queueQuery.error?.message ?? '');
+  const removeMutation = createMutation<void, Error, number>({
+    mutationFn: async (id) => { await api.removeFromQueue(id); },
+    onSuccess: () => invalidate.queue(),
+  });
+  const reorderMutation = createMutation<void, Error, number[]>({
+    mutationFn: async (ids) => { await api.reorderQueue(ids); },
+    onSuccess: () => invalidate.queue(),
+  });
   function remove(item: ReadingQueueItem) {
-    void api.removeFromQueue(item.id).then(() => toast(`Removed “${item.title}” from the queue`)).then(load);
+    $removeMutation.mutate(item.id, { onSuccess: () => toast(`Removed “${item.title}” from the queue`) });
   }
   async function move(index: number, delta: number) {
     const target = index + delta;
     if (target < 0 || target >= queue.length) return;
     const next = [...queue];
     [next[index], next[target]] = [next[target], next[index]];
-    queue = next;
-    try { await api.reorderQueue(next.map((item) => item.id)); }
-    catch (cause) { error = cause instanceof Error ? cause.message : 'Could not reorder the queue.'; await load(); }
+    try { await $reorderMutation.mutateAsync(next.map((item) => item.id)); }
+    catch { await $queueQuery.refetch(); }
   }
-  onMount(() => { void load(); });
 </script>
 
   {#if error}<EmptyState title="Queue unavailable" message={error} actionLabel="Retry" actionHref="/queue" />

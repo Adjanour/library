@@ -2,6 +2,10 @@
   import { onMount } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import { api, type ContentIndexState, type Item, type MetadataEvidence, type MetadataSuggestion, type ReadingProgress, type ReadingSession } from '$lib/api';
+  import { invalidate } from '$lib/queryInvalidation';
+  import { queryClient } from '$lib/queryClient';
+  import { runtimeQueries } from '$lib/runtimeQueries';
+  import { warmEpubOnIntent } from '$lib/epubCache';
   import { fileExt, formatSize, purposeColor } from '$lib/utils';
   import { toast } from '$lib/toast.svelte';
   import { reducedMotion } from '$lib/motion';
@@ -57,7 +61,7 @@
     suggestions = [];
     if (!id) return;
     let cancelled = false;
-    void Promise.all([api.metadataEvidence(id), api.relatedCopies(id), api.contentIndexState(id), api.metadataSuggestions(id), api.settings()])
+    void Promise.all([queryClient.fetchQuery(runtimeQueries.itemEvidence(id)), queryClient.fetchQuery(runtimeQueries.itemRelated(id)), queryClient.fetchQuery(runtimeQueries.itemContentIndex(id)), queryClient.fetchQuery(runtimeQueries.itemSuggestions(id)), queryClient.fetchQuery(runtimeQueries.settings())])
       .then(([nextEvidence, nextRelated, nextContentIndex, nextSuggestions, settings]) => {
         if (!cancelled) {
           metadataEvidence = nextEvidence;
@@ -132,7 +136,8 @@
     indexingContent = true;
     try {
       const result = await api.indexContent(item.id, ocr);
-      contentIndex = await api.contentIndexState(item.id);
+      await invalidate.item(item.id);
+      contentIndex = await queryClient.fetchQuery(runtimeQueries.itemContentIndex(item.id));
       toast(result.status === 'needs_ocr' ? 'This PDF appears image-only. Run OCR to search it.' : `Indexed ${result.chunks} text sections`);
     } catch (e) { console.error(e); toast('Could not index this document'); }
     finally { indexingContent = false; }
@@ -143,6 +148,7 @@
     try {
       const result = await api.enrich(item.id, true);
       suggestions = result.suggestions;
+      await invalidate.item(item.id);
       toast(result.saved ? `Found ${result.saved} metadata suggestions` : 'No reliable metadata match found');
     } catch (e) { console.error(e); toast('Metadata lookup was unavailable'); }
     finally { enriching = false; }
@@ -151,6 +157,7 @@
     try {
       const updated = await api.resolveSuggestion(suggestion.id, apply);
       suggestions = suggestions.filter((entry) => entry.id !== suggestion.id);
+      if (item) await invalidate.item(item.id);
       if (updated) onSaved(updated);
       toast(apply ? `${suggestion.field} applied` : 'Suggestion dismissed');
     } catch (e) { console.error(e); toast('Could not update suggestion'); }
@@ -161,6 +168,7 @@
     try {
       const result = await api.extractGrobid(item.id);
       suggestions = result.suggestions;
+      await invalidate.item(item.id);
       toast(result.saved ? `GROBID found ${result.saved} suggestions` : 'GROBID found no usable header metadata');
     } catch (e) { console.error(e); toast('GROBID extraction was unavailable'); }
     finally { enriching = false; }
@@ -172,6 +180,7 @@
       await api.updateProgress(item.id, {
         progress_percent: editInput.percent, current_page: editInput.page, total_pages: editInput.pages
       });
+      await invalidate.reading(item.id);
       onProgressChanged();
       toast('Progress updated');
     } catch (e) { console.error(e); }
@@ -180,44 +189,36 @@
     if (!item || isQueued) return;
     try {
       await api.addToQueue({ item_id: item.id, title: item.title, author: item.authors });
+      await invalidate.queue();
       onQueueChanged();
       toast(`Added “${item.title}” to the queue`);
     } catch (e) { console.error(e); }
   }
   async function finishBook() {
     if (!item) return;
-    try { await api.finishReading(item.id); onProgressChanged(); toast('Marked as finished'); } catch (e) { console.error(e); }
+    try { await api.finishReading(item.id); await invalidate.reading(item.id); await invalidate.queue(); onProgressChanged(); toast('Marked as finished'); } catch (e) { console.error(e); }
   }
 </script>
 
 {#if item}
   <div class="flex h-full flex-col">
     {#key item.id}
-    <div class="flex min-h-0 flex-col" in:fade={{ duration: reducedMotion() ? 0 : 150 }}>
-      <!-- Sheet header: cover, identity, primary actions -->
-      <div class="flex gap-4 border-b border-border p-4 pb-3" in:fly={{ y: 6, duration: reducedMotion() ? 0 : 200 }}>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling of the preview) -->
+    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" role="region" aria-label="Item details" tabindex="0"
+      in:fade={{ duration: reducedMotion() ? 0 : 150 }}>
+      <div class="preview-identity flex items-start gap-3 border-b border-border px-3 py-2.5" in:fly={{ y: 6, duration: reducedMotion() ? 0 : 200 }}>
         {#if readable && !coverFailed}
-          <img src={thumbnailUrl} alt="" aria-hidden="true" class="aspect-[2/3] w-16 shrink-0 rounded-sm object-cover shadow-md" onerror={() => (coverFailed = true)} />
+          <img src={thumbnailUrl} alt="" class="aspect-[2/3] w-11 shrink-0 rounded bg-surface-1 object-contain" onerror={() => (coverFailed = true)} />
         {:else}
-          <div class="aspect-[2/3] w-16 shrink-0 rounded-sm border border-border bg-gradient-to-br from-surface-3 via-surface-2 to-surface-1 shadow-md"></div>
+          <div class="aspect-[2/3] w-11 shrink-0 rounded border border-border bg-surface-2"></div>
         {/if}
         <div class="min-w-0 flex-1">
-          <div class="flex items-start gap-2">
-            <h2 class="min-w-0 flex-1 text-sm font-medium leading-snug tracking-[-0.01em]">{item.title}</h2>
-            <button
-              class="shrink-0 rounded p-1 text-text-muted transition-colors hover:bg-error/15 hover:text-error"
-              title="Delete (d)"
-              aria-label={`Delete ${item.title}`}
-              onclick={() => onDelete(item)}
-            >
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" /></svg>
-            </button>
-          </div>
-          <div class="mt-1 truncate text-xs text-text-secondary">{item.authors || 'Unknown author'}{item.year ? ` · ${item.year}` : ''}</div>
+          <h2 class="preview-title wrap-anywhere leading-snug">{item.title}</h2>
+          <div class="mt-1 wrap-anywhere text-xs text-text-secondary">{item.authors || 'Unknown author'}{item.year ? ` · ${item.year}` : ''}</div>
           <div class="mt-1.5 flex flex-wrap gap-1">
             <span class="rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-text-secondary">{item.type}</span>
             {#if item.purpose}<span class="rounded px-1.5 py-0.5 text-[10px] {purposeColor(item.purpose)}">{item.purpose}</span>{/if}
-            {#if item.category}<span class="rounded bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent">{item.category}</span>{/if}
+            {#if item.category}<span class="rounded bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent-text">{item.category}</span>{/if}
             {#each tags.slice(0, 3) as tag}
               <span class="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] text-text-muted">#{tag}</span>
             {/each}
@@ -225,32 +226,38 @@
         </div>
       </div>
 
-      <!-- Actions -->
-      <div class="flex flex-wrap gap-2 border-b border-border p-3">
+      <div class="preview-actions flex flex-wrap items-start gap-2 border-b border-border px-3 py-2">
         {#if readable}
-          <button class="ui-button-primary flex items-center gap-1.5 px-3 py-1.5 text-xs" onclick={() => onRead(item)}>
-            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z" /><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" /></svg>
-            Read (r)
+          <button class="ui-button-primary compact-action" title="Read (r)" onpointerenter={() => warmEpubOnIntent(item)} onfocus={() => warmEpubOnIntent(item)} onclick={() => { warmEpubOnIntent(item); onRead(item); }}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z" /><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" /></svg>
+            Read
           </button>
-        {/if}
-        <button class="ui-button px-3 py-1.5 text-xs" onclick={() => onOpen(item)}>
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
-          Open (o)
-        </button>
-        {#if !isQueued}
-          <button class="ui-button px-3 py-1.5 text-xs" onclick={addToQueue}>Add to queue</button>
         {:else}
-          <span class="px-3 py-1.5 text-xs text-success bg-success/10 rounded">Queued</span>
+          <button class="ui-button-primary compact-action" title="Open (o)" onclick={() => onOpen(item)}>Open</button>
         {/if}
-        {#if ext === 'pdf' || ext === 'epub'}
-          <button class="ui-button px-3 py-1.5 text-xs" disabled={indexingContent} onclick={() => indexDocument(contentIndex?.status === 'needs_ocr')}>
-            {#if indexingContent}Indexing…{:else if contentIndex?.status === 'indexed' || contentIndex?.status === 'truncated'}Re-index text{:else if contentIndex?.status === 'needs_ocr'}Run OCR{:else}Index text{/if}
-          </button>
-        {/if}
+        <details class="min-w-0">
+          <summary class="ui-button compact-action cursor-pointer">More actions<span aria-hidden="true" class="more-chevron">⌄</span></summary>
+          <div class="mt-1 grid gap-0.5 rounded-lg border border-border bg-surface-1 p-1">
+            {#if readable}
+              <button class="secondary-action" title="Open (o)" onclick={() => onOpen(item)}>Open file</button>
+            {/if}
+            {#if !isQueued}
+              <button class="secondary-action" onclick={addToQueue}>Add to queue</button>
+            {:else}
+              <span class="px-2 py-1 text-xs text-success" role="status">Queued</span>
+            {/if}
+            {#if ext === 'pdf' || ext === 'epub'}
+              <button class="secondary-action" disabled={indexingContent} onclick={() => indexDocument(contentIndex?.status === 'needs_ocr')}>
+                {#if indexingContent}Indexing…{:else if contentIndex?.status === 'indexed' || contentIndex?.status === 'truncated'}Re-index text{:else if contentIndex?.status === 'needs_ocr'}Run OCR{:else}Index text{/if}
+              </button>
+            {/if}
+            <button class="secondary-action text-error" title="Delete (d)" onclick={() => onDelete(item)}>Delete</button>
+          </div>
+        </details>
       </div>
 
       <!-- Scrolling body -->
-      <div class="min-h-0 flex-1 overflow-y-auto">
+      <div>
         <!-- Reading state -->
         <section class="border-b border-border p-4">
           <div class="mb-2 flex items-center justify-between">
@@ -401,3 +408,26 @@
     <div class="text-xs mt-1 text-text-muted">Press ? for keyboard shortcuts</div>
   </div>
 {/if}
+
+<style>
+  .compact-action { min-height: 1.75rem; padding: 0.25rem 0.625rem; font-size: 0.75rem; }
+  summary.compact-action::-webkit-details-marker { display: none; }
+  .more-chevron { line-height: 1; }
+  details[open] .more-chevron { transform: rotate(180deg); }
+  .secondary-action {
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.25rem;
+    text-align: start;
+    font-size: 0.75rem;
+  }
+  .secondary-action:hover { background: var(--surface-3); }
+  .secondary-action:disabled { opacity: 0.55; }
+  .preview-identity {
+    background: linear-gradient(135deg, var(--surface-tint), var(--surface-0));
+  }
+  .preview-title {
+    font-family: var(--font-sans);
+    font-size: 1.0625rem;
+    font-weight: 600;
+  }
+</style>

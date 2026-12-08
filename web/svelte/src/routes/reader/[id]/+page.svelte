@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { onMount } from 'svelte';
   import Reader from '$lib/components/Reader.svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
-  import { api, type Item } from '$lib/api';
+  import type { Item } from '$lib/api';
+  import { queryClient } from '$lib/queryClient';
+  import { runtimeQueries } from '$lib/runtimeQueries';
 
   let item = $state<Item | null>(null);
   let loading = $state(true);
@@ -14,12 +16,17 @@
     return destination.startsWith('/') && !destination.startsWith('//') && !destination.startsWith('/reader/') ? destination : '/continue';
   });
 
-  async function load() {
+  function load(id: number) {
+    let active = true;
     loading = true;
     error = '';
-    try { item = await api.item(Number(page.params.id)); }
-    catch (cause) { error = cause instanceof Error ? cause.message : 'Could not open this item.'; }
-    finally { loading = false; }
+
+    void queryClient.fetchQuery(runtimeQueries.item(id))
+      .then((result) => { if (active) item = result; })
+      .catch((cause) => { if (active) error = cause instanceof Error ? cause.message : 'Could not open this item.'; })
+      .finally(() => { if (active) loading = false; });
+
+    return () => { active = false; };
   }
 
   function closeReader() { void goto(returnTo); }
@@ -27,7 +34,10 @@
     void goto(nextItemId ? `/reader/${nextItemId}?returnTo=${encodeURIComponent(returnTo)}` : returnTo);
   }
 
-  onMount(() => { void load(); });
+  $effect(() => {
+    const id = Number(page.params.id);
+    return untrack(() => load(id));
+  });
 </script>
 
 {#if loading}

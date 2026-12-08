@@ -1,21 +1,19 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
+  import { createQuery } from '@tanstack/svelte-query';
   import EmptyState from '$lib/components/EmptyState.svelte';
   import Skeleton from '$lib/components/Skeleton.svelte';
-  import { api, type ReadingDashboard } from '$lib/api';
-  let dashboard = $state<ReadingDashboard | null>(null);
-  let error = $state('');
+  import { runtimeQueries } from '$lib/runtimeQueries';
+  const dashboardQuery = createQuery(runtimeQueries.dashboard());
+  const settingsQuery = createQuery(runtimeQueries.settings());
+  const dashboard = $derived($dashboardQuery.data ?? null);
+  const error = $derived($dashboardQuery.error?.message ?? $settingsQuery.error?.message ?? '');
   // Progress bars spring to their value shortly after the cards mount.
   let barsMounted = $state(false);
-  onMount(async () => {
-    try {
-      await api.bootstrap();
-      const [nextDashboard, settings] = await Promise.all([api.readingDashboard(), api.settings()]);
-      dashboard = nextDashboard;
-      requestAnimationFrame(() => (barsMounted = true));
-      if (settings.smoke_item_id) void goto(`/reader/${settings.smoke_item_id}`);
-    } catch (e) { error = e instanceof Error ? e.message : 'Runtime unavailable'; }
+  onMount(() => requestAnimationFrame(() => (barsMounted = true)));
+  $effect(() => {
+    if ($settingsQuery.data?.smoke_item_id) void goto(`/reader/${$settingsQuery.data.smoke_item_id}`);
   });
 </script>
   {#if error}<EmptyState title="Library runtime unavailable" message={error} actionLabel="Retry" actionHref="/continue" />

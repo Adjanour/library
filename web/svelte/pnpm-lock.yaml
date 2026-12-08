@@ -17,6 +17,9 @@ importers:
       '@intity/epub-js':
         specifier: ^0.3.98
         version: 0.3.98
+      '@tanstack/svelte-query':
+        specifier: ^5.90.2
+        version: 5.90.2(svelte@5.57.1)
       jszip:
         specifier: ^3.10.1
         version: 3.10.2
@@ -467,6 +470,14 @@ packages:
     resolution: {integrity: sha512-yYU8cogLeSh/ms2jh8Fj7jaba/EWa7Ja6GoUqYZaraEuCI5YS6ms6ObZgjjedm+jm6XZjdNRWBpPP6Z86oOxcw==}
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
+
+  '@tanstack/query-core@5.90.2':
+    resolution: {integrity: sha512-k/TcR3YalnzibscALLwxeiLUub6jN5EDLwKDiO7q5f4ICEoptJ+n9+7vcEFy5/x/i6Q+Lb/tXrsKCggf5uQJXQ==}
+
+  '@tanstack/svelte-query@5.90.2':
+    resolution: {integrity: sha512-owjnp0w8sOXlMhLZhucHrsYvCjgjHrVyII/wlqMGefxKFyroZS3xCwTee+IUx7UHbL+QmKr/HQTeTqhgxmxPQw==}
+    peerDependencies:
+      svelte: ^3.54.0 || ^4.0.0 || ^5.0.0
 
   '@types/cookie@0.6.0':
     resolution: {integrity: sha512-4Kh9a6B2bQciAhf7FSuMRRkUWecJgJu9nPnx3yzpsfXX/c50REIqpHY4C82bXP90qrLtXtkDxTZosYO3UpOwlA==}
@@ -1480,6 +1491,13 @@ snapshots:
       '@tailwindcss/oxide': 4.3.3
       tailwindcss: 4.3.3
       vite: 8.3.0(jiti@2.7.0)
+
+  '@tanstack/query-core@5.90.2': {}
+
+  '@tanstack/svelte-query@5.90.2(svelte@5.57.1)':
+    dependencies:
+      '@tanstack/query-core': 5.90.2
+      svelte: 5.57.1
 
   '@types/cookie@0.6.0': {}
 

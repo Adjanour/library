@@ -1,9 +1,14 @@
 <script lang="ts">
-    import { onMount, onDestroy } from "svelte";
+    import { onMount, onDestroy, tick } from "svelte";
     import { api } from "$lib/api";
+    import { invalidate } from "$lib/queryInvalidation";
+    import { queryClient } from "$lib/queryClient";
+    import { runtimeQueries } from "$lib/runtimeQueries";
+    import ReaderWorkspace from "$lib/components/ReaderWorkspace.svelte";
     import PdfReader from "$lib/components/PdfReader.svelte";
     import { releaseEpub, warmEpub } from "$lib/epubCache";
     import { openWithRenditionFallback, type EpubRenditionMethod } from "$lib/epubRendition";
+    import { startPerformanceJourney, markPerformanceWorkflow } from "$lib/performanceTrace";
     import {
         CONTENT_WIDTHS,
         DEFAULT_READER_PREFERENCES,
@@ -33,18 +38,30 @@
     let currentPercent = $state(0);
     let currentCfi = $state("");
     let currentChapter = $state("");
+    let readerMessage = $state("");
     let showSettings = $state(false);
     let showPanel = $state<"contents" | "bookmarks" | "search" | "highlights" | null>(null);
     let navigating = $state(false);
     let focusMode = $state(false);
-    let contents = $state<{ label: string; href: string }[]>([]);
+    let contents = $state<{ label: string; href: string; depth: number }[]>([]);
+    let currentHref = $state("");
+    let contentsButton = $state<HTMLButtonElement>();
+    let panelCloseButton = $state<HTMLButtonElement>();
+    const panelId = $props.id();
+    let panelTitle = $derived(showPanel === "contents" ? "Contents" : showPanel === "bookmarks" ? "Bookmarks" : showPanel === "search" ? "Find in book" : "Highlights");
+    let activeContentsIndex = $derived(contents.findIndex((entry) => entry.href.split("#")[0] === currentHref));
     let bookmarks = $state<{ id?: number; cfi: string; label: string; percent: number }[]>([]);
     let annotations = $state<{ id: number; cfi_range: string; text: string; note: string; created_at: string }[]>([]);
     let searchQuery = $state("");
     let searchResults = $state<{ cfi: string; excerpt: string }[]>([]);
     let searching = $state(false);
+    let searchedQuery = $state("");
+    let searchError = $state("");
+    let pendingHighlight = $state<{ location: string; text: string } | null>(null);
+    let savingHighlight = $state(false);
     let resizeObserver: ResizeObserver | null = null;
     let progressTimer: ReturnType<typeof setTimeout> | null = null;
+    let epubProgressWrite: Promise<unknown> = Promise.resolve();
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let heartbeatHandler: (() => void) | null = null;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -97,7 +114,6 @@
         } catch {
             copiedDiagnostics = false;
         }
-        annotations = await api.annotations(item.id).catch(() => []);
     }
 
     function renditionDomState(viewerElement: HTMLDivElement) {
@@ -198,14 +214,26 @@
     }
     let pdfTotal = $state(0);
     let pdfPage = $state(1);
-    let finishSent = false;
+    let atEnd = $state(false);
+    let finishing = $state(false);
 
-    function maybeFinishReading() {
-        if (finishSent || currentPercent < 100) return;
-        finishSent = true;
-        void api.finishReading(item.id).then((result) => onFinished?.(result.next_item_id ?? undefined)).catch(() => {
-            finishSent = false;
-        });
+    async function finishReading() {
+        if (finishing) return;
+        finishing = true;
+        readerMessage = "";
+        try {
+            if (!isPdf && currentCfi) {
+                await syncEpubProgress();
+            }
+            const result = await api.finishReading(item.id);
+            await invalidate.reading(item.id);
+            await invalidate.queue();
+            if (mounted) onFinished?.(result.next_item_id ?? undefined);
+        } catch {
+            readerMessage = "Could not finish reading. Try again.";
+        } finally {
+            finishing = false;
+        }
     }
 
     function handlePdfReady(total: number) {
@@ -221,7 +249,7 @@
         currentPercent = total > 0 ? Math.round((page / total) * 100) : 0;
         currentChapter = total > 0 ? `Page ${page} / ${total}` : "";
         ready = true;
-        maybeFinishReading();
+        atEnd = total > 0 && page === total;
     }
 
     // ── Reader settings (persisted in localStorage) ──────────────────────
@@ -243,21 +271,21 @@
     // Load saved settings once on mount (NOT in $effect — that would
     // read + write `settings` in the same effect → infinite loop).
     async function loadSettings() {
-        try {
-            const appSettings = await api.settings();
-            settings = appSettings.reading_preferences || loadReaderPreferences();
-        } catch {
-            settings = loadReaderPreferences();
+        const [appSettings, savedBookmarks, savedAnnotations] = await Promise.all([
+            api.settings().catch(() => null),
+            api.bookmarks(item.id).catch(() => null),
+            api.annotations(item.id).catch(() => []),
+        ]);
+        settings = appSettings?.reading_preferences || loadReaderPreferences();
+        annotations = savedAnnotations;
+        if (savedBookmarks) {
+            bookmarks = savedBookmarks.map((bookmark) => ({ id: bookmark.id, cfi: bookmark.location, label: bookmark.label, percent: bookmark.percent }));
+            return;
         }
         try {
-            const saved = await api.bookmarks(item.id);
-            bookmarks = saved.map((bookmark) => ({ id: bookmark.id, cfi: bookmark.location, label: bookmark.label, percent: bookmark.percent }));
-        } catch {
-            try {
-                const savedBookmarks = localStorage.getItem(`library:epub-bookmarks:${item.id}`);
-                if (savedBookmarks) bookmarks = JSON.parse(savedBookmarks);
-            } catch {}
-        }
+            const localBookmarks = localStorage.getItem(`library:epub-bookmarks:${item.id}`);
+            if (localBookmarks) bookmarks = JSON.parse(localBookmarks);
+        } catch {}
     }
 
     function saveSettings() {
@@ -292,7 +320,6 @@
         const idx = CONTENT_WIDTHS.indexOf(settings.contentWidth);
         const nextIdx = Math.max(0, Math.min(CONTENT_WIDTHS.length - 1, idx + delta));
         settings.contentWidth = CONTENT_WIDTHS[nextIdx];
-        applyTypography();
         saveSettings();
     }
 
@@ -304,52 +331,106 @@
 
     function toggleSpread() {
         settings.spread = settings.spread === "none" ? "both" : "none";
-        applySpread();
+        void applyReadingLayout();
         saveSettings();
     }
 
     function toggleFlow() {
         settings.flow = settings.flow === "paginated" ? "scrolled" : "paginated";
-        applyFlow();
+        void applyReadingLayout();
         saveSettings();
     }
 
-    function togglePanel(panel: "contents" | "bookmarks" | "search" | "highlights") {
-        // PDFs have their own toolbar/panels inside PdfReader.
+    async function closePanel() {
+        const wasContents = showPanel === "contents";
+        showPanel = null;
+        await tick();
+        if (wasContents) contentsButton?.focus({ preventScroll: true });
+    }
+
+    async function togglePanel(panel: "contents" | "bookmarks" | "search" | "highlights") {
         if (isPdf) return;
+        if (showPanel === panel) {
+            await closePanel();
+            return;
+        }
         showSettings = false;
-        showPanel = showPanel === panel ? null : panel;
+        showPanel = panel;
+        if (panel === "contents") {
+            await tick();
+            panelCloseButton?.focus({ preventScroll: true });
+            panelCloseButton?.closest("aside")?.querySelector('[aria-current="location"]')
+                ?.scrollIntoView({ block: "nearest" });
+        }
+    }
+
+    type TocEntry = { label?: string; href?: string; subitems?: TocEntry[] };
+
+    function flattenContents(entries: TocEntry[], depth = 0): typeof contents {
+        return entries.flatMap((entry) => [
+            { label: entry.label?.trim() || "Untitled section", href: entry.href || "", depth },
+            ...flattenContents(entry.subitems || [], depth + 1),
+        ]);
     }
 
     function addHighlight(cfiRange: string, text: string) {
-        if (!rendition || annotations.some((annotation) => annotation.cfi_range === cfiRange)) return;
-        rendition.annotations.highlight(cfiRange, { text }, undefined, "library-highlight", { fill: "#f5c542", "fill-opacity": "0.38" });
+        if (!rendition) return;
+        rendition.annotations.append("highlight", cfiRange, {
+            data: { text },
+            className: "library-highlight",
+            styles: { fill: "#f5c542", "fill-opacity": "0.38" },
+        });
     }
-    async function saveHighlight(cfiRange: string) {
-        if (!book) return;
-        const range = await book.getRange(cfiRange).catch(() => null);
-        const text = range?.toString()?.trim() || "Highlighted passage";
+    async function saveHighlight(cfiRange: string, text: string) {
+        if (!rendition || annotations.some((annotation) => annotation.cfi_range === cfiRange)) return;
         const saved = await api.addAnnotation(item.id, { cfi_range: cfiRange, text, note: "" });
         annotations = [saved, ...annotations.filter((annotation) => annotation.cfi_range !== cfiRange)];
         addHighlight(cfiRange, text);
     }
     async function removeHighlight(cfiRange: string) {
         await api.removeAnnotation(item.id, cfiRange);
-        rendition?.annotations.remove(cfiRange, "highlight");
+        rendition?.annotations.remove("highlight", cfiRange);
         annotations = annotations.filter((annotation) => annotation.cfi_range !== cfiRange);
     }
     async function searchBook() {
         const query = searchQuery.trim();
-        if (!book || !query) { searchResults = []; return; }
+        if (!book || !query || searching) return;
         searching = true;
+        searchedQuery = "";
+        searchError = "";
+        searchResults = [];
         try {
-            const groups = await Promise.all(book.spine.spineItems.map(async (spine: any) => {
-                await spine.load(book.load.bind(book));
-                try { return spine.find(query); } finally { spine.unload(); }
-            }));
-            searchResults = groups.flat().slice(0, 100).map((entry: any) => ({ cfi: entry.cfi, excerpt: entry.excerpt || query }));
-        } catch { searchResults = []; }
-        finally { searching = false; }
+            const results: typeof searchResults = [];
+            for (const section of book.sections.values()) {
+                await section.load(book.load.bind(book));
+                for (const entry of section.find(query)) {
+                    results.push({ cfi: entry.cfi, excerpt: entry.excerpt || query });
+                    if (results.length === 100) break;
+                }
+                if (!mounted || results.length === 100) break;
+            }
+            searchResults = results;
+            searchedQuery = query;
+        } catch {
+            searchError = "Could not search this book. Try again.";
+        } finally {
+            searching = false;
+        }
+    }
+
+    async function confirmHighlight() {
+        const highlight = pendingHighlight;
+        if (!highlight || savingHighlight) return;
+        savingHighlight = true;
+        readerMessage = "";
+        try {
+            await saveHighlight(highlight.location, highlight.text);
+            if (pendingHighlight === highlight) pendingHighlight = null;
+        } catch {
+            readerMessage = "Could not save highlight. Try again.";
+        } finally {
+            savingHighlight = false;
+        }
     }
 
     function toggleFocusMode() {
@@ -372,12 +453,9 @@
             bookmarks.splice(existing, 1);
             if (bookmark) await api.removeBookmark(item.id, bookmark.cfi).catch(() => {});
         } else {
-            const created = await api.addBookmark(item.id, {
-                location: currentCfi,
-                label: currentChapter || `Page ${currentPercent}%`,
-                percent: currentPercent,
-            }).catch(() => null);
-            bookmarks.unshift({ id: created?.id, cfi: currentCfi, label: currentChapter || `Page ${currentPercent}%`, percent: currentPercent });
+            const bookmark = { cfi: currentCfi, label: currentChapter || `${currentPercent}% read`, percent: currentPercent };
+            const created = await api.addBookmark(item.id, { ...bookmark, location: bookmark.cfi }).catch(() => null);
+            bookmarks.unshift({ ...bookmark, id: created?.id });
         }
         bookmarks = [...bookmarks];
         saveBookmarks();
@@ -391,8 +469,11 @@
         if (!rendition || navigating) return;
         navigating = true;
         try {
+            await closePanel();
+            rendition.resize(viewer?.clientWidth, viewer?.clientHeight);
             await rendition.display(target);
-            showPanel = null;
+        } catch {
+            readerMessage = "Could not open this location.";
         } finally {
             navigating = false;
         }
@@ -413,13 +494,24 @@
         savePosition();
         if (progressTimer) clearTimeout(progressTimer);
         progressTimer = setTimeout(() => {
-            api.updateProgress(item.id, {
-                progress_percent: currentPercent,
-                current_page: 0,
-                total_pages: 0,
-                location: currentCfi || null,
-            }).catch(() => {});
+            void syncEpubProgress().catch(() => {});
         }, 500);
+    }
+
+    function syncEpubProgress() {
+        if (progressTimer) clearTimeout(progressTimer);
+        progressTimer = null;
+        const measurement = {
+            progress_percent: currentPercent,
+            current_page: 0,
+            total_pages: 0,
+            location: currentCfi || null,
+        };
+        epubProgressWrite = epubProgressWrite.catch(() => {}).then(async () => {
+            await api.updateProgress(item.id, measurement);
+            void invalidate.reading(item.id);
+        });
+        return epubProgressWrite;
     }
 
     // ── Apply settings to rendition ──────────────────────────────────────
@@ -429,15 +521,10 @@
     // the theme name is unchanged, so it is detached and re-attached to
     // force the fresh rules into every rendered section.
     function themeBodyRules(t: { bg: string; fg: string }) {
-        const fam = FONT_FAMILIES[settings.fontFamily];
         return {
             background: t.bg,
             color: t.fg,
             "line-height": String(settings.lineHeight),
-            "max-width": `${settings.contentWidth}px`,
-            "margin-left": "auto",
-            "margin-right": "auto",
-            ...(fam ? { "font-family": `${fam} !important` } : {}),
         };
     }
     function registerAllThemes() {
@@ -459,8 +546,7 @@
         rendition?.themes.fontSize(`${settings.fontSize}%`);
     }
     function applyFontFamily() {
-        registerAllThemes();
-        reselectTheme();
+        rendition?.themes.font(FONT_FAMILIES[settings.fontFamily]);
     }
     function applyTypography() {
         registerAllThemes();
@@ -472,11 +558,24 @@
         const t = THEMES[settings.theme];
         if (viewer) viewer.style.background = t.bg;
     }
-    function applySpread() {
-        rendition?.spread(settings.spread);
-    }
-    function applyFlow() {
-        rendition?.flow(settings.flow);
+    async function applyReadingLayout() {
+        if (!rendition || navigating) return;
+        navigating = true;
+        const location = currentCfi || 0;
+        try {
+            rendition.clear();
+            rendition.updateLayout({
+                flow: settings.flow,
+                spread: settings.flow === "paginated" ? settings.spread : "none",
+            });
+            await tick();
+            rendition.resize(viewer?.clientWidth, viewer?.clientHeight);
+            await rendition.display(location);
+        } catch {
+            readerMessage = "Could not update the reading layout.";
+        } finally {
+            navigating = false;
+        }
     }
 
     // ── Navigation ───────────────────────────────────────────────────────
@@ -500,37 +599,41 @@
     }
 
     function onKey(e: KeyboardEvent) {
-        const target = e.target as HTMLElement | null;
-        if (target?.matches("input, select, textarea, [contenteditable='true']")) return;
-        if (e.key === "ArrowRight") {
-            e.preventDefault();
-            next();
-        }
-        if (e.key === "ArrowLeft") {
-            e.preventDefault();
-            prev();
-        }
+        if (isPdf || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.key === "Escape") {
-            if (showSettings || showPanel) {
+            e.preventDefault();
+            if (pendingHighlight) {
+                pendingHighlight = null;
+            } else if (showSettings || showPanel) {
                 showSettings = false;
-                showPanel = null;
+                void closePanel();
             } else if (focusMode) {
                 focusMode = false;
             } else {
                 onClose();
             }
+            return;
         }
-        if (e.key.toLowerCase() === "b" && ready) toggleBookmark();
-        if (e.key.toLowerCase() === "t" && ready) { e.preventDefault(); togglePanel("contents"); }
-        if (e.key.toLowerCase() === "f" && ready) { e.preventDefault(); toggleFocusMode(); }
-        if (e.key.toLowerCase() === "b" && ready) e.preventDefault();
-        if (e.key === "+" || e.key === "=") { e.preventDefault(); changeFontSize(1); }
-        if (e.key === "-") { e.preventDefault(); changeFontSize(-1); }
+        if (!ready || (e.target as Element | null)?.closest?.("input, select, textarea, [contenteditable], button, a")) return;
+        switch (e.key.toLowerCase()) {
+            case "arrowright": e.preventDefault(); void next(); break;
+            case "arrowleft": e.preventDefault(); void prev(); break;
+            case "b": if (!e.repeat) void toggleBookmark(); break;
+            case "t": if (!e.repeat) togglePanel("contents"); break;
+            case "f": if (!e.repeat) toggleFocusMode(); break;
+            case "+":
+            case "=": e.preventDefault(); changeFontSize(1); break;
+            case "-": e.preventDefault(); changeFontSize(-1); break;
+        }
     }
 
     onMount(async () => {
+        if (!isPdf) markPerformanceWorkflow("EPUB open");
+        const profile = isPdf ? null : startPerformanceJourney("epub");
+        profile?.stage("mounted");
         window.addEventListener("keydown", onKey);
         await loadSettings();
+        profile?.stage("reader state ready");
         report("reader-mounted", {
             origin: location.origin,
             secure_context: isSecureContext,
@@ -569,8 +672,11 @@
             const warmed = await warmEpub(item.id);
             book = warmed.book;
             loadingStage = "Opening book…";
+            await warmed.opening;
+            profile?.stage("archive opened");
             await withTimeout(book.loaded.sections, 30000, "Loading EPUB spine");
             note("spine-ready");
+            profile?.stage("spine ready");
 
             book.on("openFailed", (cause: unknown) => {
                 if (mounted) {
@@ -596,7 +702,8 @@
             let rawSaved = "";
             try { rawSaved = localStorage.getItem(`library:epub-position:${item.id}`) || ""; } catch {}
             let serverLocation = "";
-            try { serverLocation = (await api.readingProgress(item.id)).location || ""; } catch {}
+            try { serverLocation = (await queryClient.fetchQuery(runtimeQueries.readingProgress(item.id))).location || ""; } catch {}
+            profile?.stage("position restored");
             // Only well-formed CFIs are worth attempting; anything else goes
             // straight to the first page instead of erroring or hanging.
             const localPosition = rawSaved.indexOf("epubcfi(") === 0 ? rawSaved : "";
@@ -621,7 +728,7 @@
                         width: "100%",
                         height: "100%",
                         method,
-                        spread: settings.spread,
+                        spread: settings.flow === "paginated" ? settings.spread : "none",
                         flow: settings.flow,
                     });
                     rendition = candidate;
@@ -630,19 +737,34 @@
                     candidate.on("relocated", (location: any) => {
                         if (!mounted || rendition !== candidate) return;
                         note("relocated");
-                        if (location?.percentage) currentPercent = Math.round(location.percentage * 100);
-                        currentCfi = location?.start?.cfi || "";
+                        profile?.stage("first location resolved");
+                        const start = location?.start;
+                        if (!start?.cfi) return;
+                        atEnd = location.end?.bin === 1;
+                        const section = book.sections.get(start.href ?? 0);
+                        const chapterProgress = (start.displayed?.page?.index ?? 0) / (start.displayed?.total || 1);
+                        currentPercent = atEnd ? 100 : Math.min(99, Math.round(
+                            (start.percentage ?? ((section?.index ?? 0) + chapterProgress) / book.sections.size) * 100,
+                        ));
+                        const nextCfi = location?.start?.cfi || "";
+                        if (currentCfi !== nextCfi) pendingHighlight = null;
+                        currentCfi = nextCfi;
+                        currentHref = start.href?.split("#")[0] || "";
                         currentChapter = location?.start?.href?.split("#")[0]?.split("/").pop()?.replace(/\.(xhtml|html?)$/i, "") || "";
-                        maybeFinishReading();
                         queueProgressSync();
                     });
                     candidate.on("rendered", () => {
-                        if (mounted && rendition === candidate) note("rendered");
+                        if (mounted && rendition === candidate) {
+                            note("rendered");
+                            profile?.stage("first chapter rendered");
+                        }
                     });
                     candidate.on("selected", (cfiRange: string, contents: any) => {
-                        void saveHighlight(cfiRange);
-                        contents?.window?.getSelection?.().removeAllRanges();
+                        if (!mounted || rendition !== candidate) return;
+                        const text = contents.window?.getSelection()?.toString().trim();
+                        if (text) pendingHighlight = { location: cfiRange, text };
                     });
+                    candidate.on("keydown", onKey);
                     try { candidate.hooks.content.register(() => note("rendition-content")); } catch {}
                     return candidate;
                 },
@@ -670,20 +792,16 @@
             // (the original epubjs does) — navigation is awaited explicitly.
             book.loaded.navigation.then(() => {
                 if (!mounted) return;
-                contents = (book.navigation?.toc || []).flatMap((entry: any) => [
-                    { label: entry.label?.trim() || "Untitled section", href: entry.href },
-                    ...(entry.subitems || []).map((subitem: any) => ({
-                        label: `  ${subitem.label?.trim() || "Untitled section"}`,
-                        href: subitem.href,
-                    })),
-                ]);
+                contents = flattenContents(book.navigation?.toc || []);
             }).catch(() => {});
             if (!mounted) return;
             ready = true;
             loading = false;
+            requestAnimationFrame(() => profile?.stage("reader frame ready"));
 
             // Apply font settings after display
             applyFontSize();
+            applyFontFamily();
             applyTypography();
 
             // Set viewer background
@@ -720,7 +838,7 @@
         if (idleTimer) clearTimeout(idleTimer);
         if (activityHandler) for (const event of ["pointerdown", "keydown", "wheel"]) document.removeEventListener(event, activityHandler);
         resumeActivity = null;
-        if (progressTimer) clearTimeout(progressTimer);
+        if (progressTimer) void syncEpubProgress().catch(() => {});
         resizeObserver?.disconnect();
         rendition?.destroy();
         releaseEpub(item.id);
@@ -735,15 +853,18 @@
 <div class="fixed inset-0 bg-surface-0 z-40 flex flex-col" role="dialog" aria-label={isPdf ? "PDF reader" : "EPUB reader"}>
     {#if !focusMode}
     <!-- Reader header -->
-    <div class="flex items-center gap-2 px-4 py-2 border-b border-border bg-surface-1 shrink-0">
+    <div class="reader-controls flex flex-wrap items-center gap-1 px-2 py-2 border-b border-border bg-surface-1 shrink-0 sm:gap-2 sm:px-4">
         <button class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0" title="Close (Esc)" aria-label="Close reader" onclick={onClose}>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
                 ><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
         </button>
-        <div class="min-w-0 flex-1">
+        <div class="min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:basis-auto">
             <div class="text-sm font-medium truncate">{item.title}</div>
             {#if ready}<div class="text-[10px] text-text-muted truncate">{currentChapter || `${currentPercent}% read`}</div>{/if}
         </div>
+        {#if ready && atEnd}
+            <button class="ui-button-primary px-3 py-1 text-xs" disabled={finishing} onclick={finishReading}>Finish reading</button>
+        {/if}
 
         {#if !isPdf}
         <button
@@ -751,22 +872,28 @@
             class:bg-surface-3={showPanel === "contents"}
             title="Contents (T)"
             aria-label="Table of contents"
+            aria-expanded={showPanel === "contents"}
+            aria-controls={showPanel === "contents" ? panelId : undefined}
+            bind:this={contentsButton}
+            disabled={!ready}
             onclick={() => togglePanel("contents")}
         >
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="20" y2="18" /></svg>
         </button>
-        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:bg-surface-3={showPanel === "search"} title="Find in book" aria-label="Find in book" onclick={() => togglePanel("search")}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg></button>
-        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:bg-surface-3={showPanel === "highlights"} title="Highlights" aria-label="Highlights" onclick={() => togglePanel("highlights")}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11 6-6 4 4-6 6"/><path d="m5 19 4-4"/><path d="M4 21h16"/></svg></button>
+        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:bg-surface-3={showPanel === "search"} title="Find in book" aria-label="Find in book" aria-expanded={showPanel === "search"} disabled={!ready} onclick={() => togglePanel("search")}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg></button>
+        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:bg-surface-3={showPanel === "highlights"} title="Highlights" aria-label="Highlights" aria-expanded={showPanel === "highlights"} disabled={!ready} onclick={() => togglePanel("highlights")}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11 6-6 4 4-6 6"/><path d="m5 19 4-4"/><path d="M4 21h16"/></svg></button>
         <button
             class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0"
             class:bg-surface-3={showPanel === "bookmarks" || isBookmarked()}
             class:text-accent={isBookmarked()}
             title="Bookmark (B)"
             aria-label={isBookmarked() ? "Remove bookmark" : "Add bookmark"}
+            disabled={!ready || !currentCfi}
             onclick={toggleBookmark}
         >
             <svg viewBox="0 0 24 24" width="18" height="18" fill={isBookmarked() ? "currentColor" : "none"} stroke="currentColor" stroke-width="2"><path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-3-6 3V4z" /></svg>
         </button>
+        <button class="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-3" aria-label="Show EPUB bookmarks" aria-expanded={showPanel === "bookmarks"} disabled={!ready} onclick={() => togglePanel("bookmarks")}>Saved {bookmarks.length}</button>
         <button
             class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0"
             class:bg-surface-3={focusMode}
@@ -778,7 +905,6 @@
         </button>
         {/if}
 
-        <div class="w-px h-5 bg-border mx-1 shrink-0"></div>
 
         <!-- Settings gear -->
         {#if !isPdf}
@@ -787,7 +913,9 @@
             class:bg-surface-3={showSettings}
             title="Settings"
             aria-label="Reader settings"
-            onclick={() => (showSettings = !showSettings)}
+            aria-expanded={showSettings}
+            disabled={!ready}
+            onclick={() => { showPanel = null; showSettings = !showSettings; }}
         >
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
                 ><circle cx="12" cy="12" r="3" /><path
@@ -795,7 +923,6 @@
         </button>
         {/if}
 
-        <div class="w-px h-5 bg-border mx-1 shrink-0"></div>
 
         {#if !isPdf}
         <button class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0 disabled:opacity-30" title="Previous (←)" aria-label="Previous page" disabled={!ready || navigating} onclick={prev}>
@@ -834,7 +961,7 @@
             <!-- Font family -->
             <div class="flex items-center gap-1.5">
                 <span class="text-text-muted text-[10px] uppercase tracking-wider">Face</span>
-                <select class="bg-surface-2 border border-border rounded px-2 py-1 text-xs text-text-primary outline-none cursor-pointer hover:bg-surface-3 transition-colors"
+                <select aria-label="Font family" class="bg-surface-2 border border-border rounded px-2 py-1 text-xs text-text-primary outline-none cursor-pointer hover:bg-surface-3 transition-colors"
                     value={settings.fontFamily} onchange={(e) => changeFontFamily(e.currentTarget.value)}>
                     <option value="default">Default</option>
                     <option value="serif">Serif</option>
@@ -885,10 +1012,10 @@
                 <div class="flex bg-surface-2 rounded border border-border overflow-hidden">
                     <button class="px-2 py-1 transition-colors"
                         class:bg-accent={settings.spread === "none"} class:text-white={settings.spread === "none"} class:text-text-secondary={settings.spread !== "none"}
-                        onclick={() => { if (settings.spread !== "none") toggleSpread(); }} title="Single page">1</button>
+                        onclick={() => { if (settings.spread !== "none") toggleSpread(); }} title="Single page" aria-pressed={settings.spread === "none"} disabled={navigating || settings.flow === "scrolled"}>1</button>
                     <button class="px-2 py-1 transition-colors"
                         class:bg-accent={settings.spread === "both"} class:text-white={settings.spread === "both"} class:text-text-secondary={settings.spread !== "both"}
-                        onclick={() => { if (settings.spread !== "both") toggleSpread(); }} title="Two pages">2</button>
+                        onclick={() => { if (settings.spread !== "both") toggleSpread(); }} title="Two pages" aria-pressed={settings.spread === "both"} disabled={navigating || settings.flow === "scrolled"}>2</button>
                 </div>
             </div>
 
@@ -900,10 +1027,10 @@
                 <div class="flex bg-surface-2 rounded border border-border overflow-hidden">
                     <button class="px-2 py-1 transition-colors"
                         class:bg-accent={settings.flow === "paginated"} class:text-white={settings.flow === "paginated"} class:text-text-secondary={settings.flow !== "paginated"}
-                        onclick={() => { if (settings.flow !== "paginated") toggleFlow(); }} title="Paginated">Pages</button>
+                        onclick={() => { if (settings.flow !== "paginated") toggleFlow(); }} title="Paginated" aria-pressed={settings.flow === "paginated"} disabled={navigating}>Pages</button>
                     <button class="px-2 py-1 transition-colors"
                         class:bg-accent={settings.flow === "scrolled"} class:text-white={settings.flow === "scrolled"} class:text-text-secondary={settings.flow !== "scrolled"}
-                        onclick={() => { if (settings.flow !== "scrolled") toggleFlow(); }} title="Continuous scroll">Scroll</button>
+                        onclick={() => { if (settings.flow !== "scrolled") toggleFlow(); }} title="Continuous scroll" aria-pressed={settings.flow === "scrolled"} disabled={navigating}>Scroll</button>
                 </div>
             </div>
         </div>
@@ -917,14 +1044,25 @@
     {/if}
     {/if}
 
-    {#if showPanel && !isPdf}
-        <aside class="absolute top-0 bottom-0 left-0 z-30 w-80 max-w-[88vw] border-r border-border bg-surface-1 shadow-2xl flex flex-col">
+    {#if readerMessage}<div role="status" class="px-4 py-2 text-xs text-error">{readerMessage}</div>{/if}
+    {#if focusMode}
+        <button class="absolute right-3 top-3 z-30 rounded border border-border bg-surface-1 px-3 py-2 text-xs shadow" onclick={toggleFocusMode}>Exit focus mode</button>
+    {/if}
+
+    {#if pendingHighlight}
+        <div class="absolute left-3 bottom-3 z-30 flex items-center gap-2 rounded border border-border bg-surface-1 p-2 text-xs shadow">
+            <button class="ui-button-primary px-3 py-1.5" disabled={savingHighlight} onclick={confirmHighlight}>{savingHighlight ? "Saving…" : "Save highlight"}</button>
+            <button class="rounded px-3 py-1.5 hover:bg-surface-3" onclick={() => pendingHighlight = null}>Dismiss selection</button>
+        </div>
+    {/if}
+
+    {#snippet panelContent()}
             <div class="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
                 <div>
-                    <div class="text-sm font-medium">{showPanel === "contents" ? "Contents" : showPanel === "bookmarks" ? "Bookmarks" : showPanel === "search" ? "Find in book" : "Highlights"}</div>
+                    <div class="text-sm font-medium">{panelTitle}</div>
                     <div class="text-[10px] text-text-muted">{showPanel === "contents" ? `${contents.length} sections` : showPanel === "bookmarks" ? `${bookmarks.length} saved` : showPanel === "highlights" ? `${annotations.length} saved` : "Search all chapters"}</div>
                 </div>
-                <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" onclick={() => (showPanel = null)}>
+                <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" bind:this={panelCloseButton} onclick={closePanel}>
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
                 </button>
             </div>
@@ -933,16 +1071,29 @@
                     {#if contents.length === 0}
                         <div class="p-4 text-xs text-text-muted">This book does not provide a table of contents.</div>
                     {:else}
-                        {#each contents as entry}
-                            <button class="w-full text-left px-3 py-2 rounded text-xs text-text-secondary hover:bg-surface-3 hover:text-text-primary transition-colors truncate" title={entry.label.trim()} onclick={() => displayLocation(entry.href)}>{entry.label}</button>
-                        {/each}
+                        <nav aria-label="Book chapters">
+                            {#each contents as entry, index}
+                                {#if entry.href}
+                                    <button class="w-full text-left py-2 pe-3 rounded text-sm text-text-secondary hover:bg-surface-3 aria-current:bg-surface-3 aria-current:text-text-primary wrap-anywhere"
+                                        style:padding-inline-start={`${0.75 + Math.min(entry.depth, 5) * 0.75}rem`}
+                                        aria-current={index === activeContentsIndex ? "location" : undefined}
+                                        disabled={navigating} onclick={() => displayLocation(entry.href)}>{entry.label}</button>
+                                {:else}
+                                    <div class="py-2 text-sm text-text-muted wrap-anywhere"
+                                        style:padding-inline-start={`${0.75 + Math.min(entry.depth, 5) * 0.75}rem`}>{entry.label}</div>
+                                {/if}
+                            {/each}
+                        </nav>
                     {/if}
                 {:else if showPanel === "search"}
-                    <form class="p-2" onsubmit={(event) => { event.preventDefault(); void searchBook(); }}><input class="ui-field w-full text-xs" bind:value={searchQuery} placeholder="Find text in this book" /><button class="ui-button-primary mt-2 w-full px-3 py-1.5 text-xs" disabled={searching || !searchQuery.trim()} type="submit">{searching ? 'Searching…' : 'Find'}</button></form>
-                    {#if !searching && searchQuery.trim() && searchResults.length === 0}<div class="p-4 text-xs text-text-muted">No matches found.</div>{/if}
+                    <form class="p-2" onsubmit={(event) => { event.preventDefault(); void searchBook(); }}><input class="ui-field w-full text-xs" bind:value={searchQuery} aria-label="Search EPUB text" placeholder="Find text in this book" /><button class="ui-button-primary mt-2 w-full px-3 py-1.5 text-xs" disabled={searching || !searchQuery.trim()} type="submit">{searching ? 'Searching…' : 'Find'}</button></form>
+                    {#if searchError}<div class="p-4 text-xs text-error" role="status">{searchError}</div>{/if}
+                    {#if searchedQuery && searchedQuery === searchQuery.trim()}
+                    {#if searchResults.length === 0}<div class="p-4 text-xs text-text-muted" role="status">No matches found.</div>{/if}
                     {#each searchResults as result (result.cfi)}<button class="w-full px-3 py-2 text-left text-xs text-text-secondary hover:bg-surface-3" onclick={() => displayLocation(result.cfi)}>{result.excerpt}</button>{/each}
+                    {/if}
                 {:else if showPanel === "highlights"}
-                    {#if annotations.length === 0}<div class="p-4 text-xs text-text-muted">Select text in the book to save a highlight.</div>{:else}{#each annotations as annotation (annotation.id)}<div class="group flex items-start gap-1 rounded hover:bg-surface-3"><button class="min-w-0 flex-1 px-3 py-2 text-left text-xs text-text-secondary" onclick={() => displayLocation(annotation.cfi_range)}>{annotation.text}</button><button class="p-2 text-text-muted opacity-0 hover:text-error group-hover:opacity-100" title="Remove highlight" aria-label="Remove highlight" onclick={() => void removeHighlight(annotation.cfi_range)}>×</button></div>{/each}{/if}
+                    {#if annotations.length === 0}<div class="p-4 text-xs text-text-muted">Select text in the book, then choose Save highlight.</div>{:else}{#each annotations as annotation (annotation.id)}<div class="group flex items-start gap-1 rounded hover:bg-surface-3"><button class="min-w-0 flex-1 px-3 py-2 text-left text-xs text-text-secondary" onclick={() => displayLocation(annotation.cfi_range)}>{annotation.text}</button><button class="p-2 text-text-muted opacity-0 hover:text-error group-hover:opacity-100" title="Remove highlight" aria-label="Remove highlight" onclick={() => void removeHighlight(annotation.cfi_range)}>×</button></div>{/each}{/if}
                 {:else if bookmarks.length === 0}
                     <div class="p-4 text-xs text-text-muted">Press B or use the bookmark button to save this page.</div>
                 {:else}
@@ -959,16 +1110,17 @@
                     {/each}
                 {/if}
             </div>
-        </aside>
-    {/if}
+    {/snippet}
 
-    <!-- Viewer -->
-    <div class="flex-1 min-h-0 relative bg-surface-0">
-        {#if isPdf}
+    {#if isPdf}
+        <div class="relative min-h-0 flex-1">
             <div class="absolute inset-0">
-                <PdfReader {item} onReady={handlePdfReady} onProgress={handlePdfProgress} />
+                <PdfReader {item} {onClose} onReady={handlePdfReady} onProgress={handlePdfProgress} />
             </div>
-        {:else if error}
+        </div>
+    {:else}
+        <ReaderWorkspace panel={showPanel ? panelContent : undefined} {panelId} {panelTitle} onDismiss={closePanel}>
+        {#if error}
             <div class="flex flex-col items-center justify-center h-full text-error text-sm p-8 text-center gap-2">
                 <div>Unable to load this EPUB.</div>
                 <div class="text-xs text-text-muted max-w-md">{error}</div>
@@ -979,8 +1131,21 @@
         {:else if loading}
             <div class="absolute inset-0 flex flex-col gap-1 items-center justify-center text-text-muted text-sm pointer-events-none"><div>Loading EPUB…</div><div class="text-xs opacity-70">{loadingStage}</div></div>
         {/if}
-        {#if !isPdf}
-            <div bind:this={viewer} class="w-full h-full max-w-5xl mx-auto"></div>
-        {/if}
-    </div>
+            <div bind:this={viewer} class="w-full h-full mx-auto"
+                style:max-width={`${settings.contentWidth * (settings.flow === "paginated" && settings.spread === "both" ? 2 : 1)}px`}></div>
+        </ReaderWorkspace>
+    {/if}
 </div>
+
+<style>
+    .reader-controls :global(button) {
+        min-width: 24px;
+        min-height: 24px;
+    }
+    @media (pointer: coarse) {
+        .reader-controls :global(button) {
+            min-width: 44px;
+            min-height: 44px;
+        }
+    }
+</style>

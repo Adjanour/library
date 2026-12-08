@@ -13,6 +13,7 @@
     { href: '/collections', label: 'Collections', group: 'main' },
     { href: '/library', label: 'All Library', group: 'main' },
     { href: '/review', label: 'Metadata Review', group: 'main' },
+    { href: '/organize', label: 'Organize files', group: 'main' },
     { href: '/settings', label: 'Settings', hint: '⌘,', group: 'meta' },
     { href: '/diagnostics', label: 'Diagnostics', group: 'meta' },
     { href: '/shortcuts', label: 'Shortcuts', hint: '⌘/', group: 'meta' }

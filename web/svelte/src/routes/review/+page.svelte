@@ -1,35 +1,33 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { createMutation, createQuery } from '@tanstack/svelte-query';
   import { api, type PendingMetadataSuggestion } from '$lib/api';
+  import { invalidate } from '$lib/queryInvalidation';
+  import { runtimeQueries } from '$lib/runtimeQueries';
   import { toast } from '$lib/toast.svelte';
 
-  let suggestions = $state<PendingMetadataSuggestion[]>([]);
-  let loading = $state(true);
+  const reviewQuery = createQuery(runtimeQueries.metadataReview());
+  const suggestions = $derived($reviewQuery.data ?? [] as PendingMetadataSuggestion[]);
+  const loading = $derived($reviewQuery.isPending);
   let resolving = $state<number | null>(null);
   let source = $state('');
+  const resolveMutation = createMutation({
+    mutationFn: ({ id, apply }: { id: number; apply: boolean }) => api.resolveSuggestion(id, apply),
+  });
 
   const visible = $derived(source ? suggestions.filter((suggestion) => suggestion.source === source) : suggestions);
   const sources = $derived([...new Set(suggestions.map((suggestion) => suggestion.source))]);
 
-  async function load() {
-    loading = true;
-    try { suggestions = await api.pendingMetadataSuggestions(); }
-    catch { toast('Could not load metadata suggestions'); }
-    finally { loading = false; }
-  }
-
   async function resolve(suggestion: PendingMetadataSuggestion, apply: boolean) {
     resolving = suggestion.id;
     try {
-      await api.resolveSuggestion(suggestion.id, apply);
-      suggestions = suggestions.filter((entry) => entry.id !== suggestion.id);
+      await $resolveMutation.mutateAsync({ id: suggestion.id, apply });
+      await Promise.all([invalidate.item(suggestion.item.id), $reviewQuery.refetch()]);
       toast(apply ? `Applied ${suggestion.field} to “${suggestion.item.title}”` : 'Suggestion dismissed');
     } catch { toast('Could not update this suggestion'); }
     finally { resolving = null; }
   }
 
   function confidence(value: number) { return `${Math.round(value * 100)}% confidence`; }
-  onMount(load);
 </script>
 
 <div class="mx-auto w-full max-w-5xl space-y-6 pb-10">

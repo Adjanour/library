@@ -57,7 +57,7 @@ Implemented in the current Phase 1 slice:
 
 - Reading status is derived from reported progress instead of trusting client status.
 - Opening a session does not create a misleading zero-progress reading row.
-- Reaching 100 percent creates durable finished progress.
+- Reporting 100 percent preserves the reading position. The explicit Finish reading action records completion and advances the queue.
 - Reader progress writes are atomic from the client perspective: readers send one measurement request, and the server preserves furthest progress while updating the current resume page.
 - EPUB resume locations are stored in the migrated `reading_progress.location` field, with local storage retained as a fast cache.
 - Reading sessions have activity timestamps, visible-reader heartbeats, stale-session cleanup, and shutdown cleanup through `/api/quit`.

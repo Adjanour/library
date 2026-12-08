@@ -30,8 +30,9 @@ Deno.test("HTTP bootstrap exposes the runtime contract", async () => {
       native_bindings: false,
       file_dialogs: false,
       notifications: false,
+        performance_trace: false,
     },
-    schema_version: 11,
+      schema_version: 12,
     lifecycle_state: "Ready",
   });
   db.close();
@@ -55,6 +56,13 @@ Deno.test("HTTP reading commands preserve queue and progress invariants", async 
     },
   );
   assertEquals(invalid.status, 400);
+
+  const queuedCurrent = await app.request("http://library.test/api/reading/queue", {
+    method: "POST",
+    body: JSON.stringify({ item_id: 1, title: "Current book", author: "Author" }),
+    headers: { "content-type": "application/json" },
+  });
+  assertEquals(queuedCurrent.status, 201);
 
   const queued = await app.request("http://library.test/api/reading/queue", {
     method: "POST",
@@ -92,6 +100,24 @@ Deno.test("HTTP reading commands preserve queue and progress invariants", async 
   );
   assertEquals((await backwards.json()).progress_percent, 60);
 
+  const lastPage = await app.request(
+    "http://library.test/api/reading/progress/1",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        progress_percent: 100,
+        current_page: 10,
+        total_pages: 10,
+        location: "chapter-final",
+      }),
+      headers: { "content-type": "application/json" },
+    },
+  );
+  const lastPageProgress = await lastPage.json();
+  assertEquals(lastPageProgress.status, "reading");
+  assertEquals(lastPageProgress.finished_at, null);
+  assertEquals(db.getReadingQueue().map((item) => item.item_id), [1, 2]);
+
   const finished = await app.request(
     "http://library.test/api/reading/finish/1",
     { method: "POST" },
@@ -99,5 +125,7 @@ Deno.test("HTTP reading commands preserve queue and progress invariants", async 
   assertEquals(await finished.json(), { status: "finished", next_item_id: 2 });
   assertEquals(db.getReadingQueue().length, 1);
   assertEquals(db.getReadingProgress(1)?.status, "finished");
+  assertEquals(db.getReadingProgress(1)?.current_page, 10);
+  assertEquals(db.getReadingProgress(1)?.location, "chapter-final");
   db.close();
 });

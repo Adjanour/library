@@ -1,16 +1,25 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { createQuery } from '@tanstack/svelte-query';
   import { api, type ContentIndexStats } from '$lib/api';
+  import { clearPerformanceTrace, isPerformanceRecording, setPerformanceRecording, subscribePerformanceTrace, type PerformanceTrace } from '$lib/performanceTrace';
+  import { runtimeQueries } from '$lib/runtimeQueries';
 
   type StartupStage = { stage: string; duration_ms: number };
   type StartupDiagnostics = { module_elapsed_ms?: number; stages?: StartupStage[] };
 
-  let health = $state<Record<string, unknown> | null>(null);
-  let startup = $state<StartupDiagnostics | null>(null);
-  let epub = $state<Record<string, unknown>[]>([]);
-  let content = $state<ContentIndexStats | null>(null);
-  let error = $state('');
-  let loading = $state(true);
+  const diagnosticsQuery = createQuery(runtimeQueries.diagnostics());
+  const health = $derived($diagnosticsQuery.data?.health ?? null);
+  const startup = $derived($diagnosticsQuery.data?.startup as StartupDiagnostics | null ?? null);
+  const epub = $derived($diagnosticsQuery.data?.epub ?? [] as Record<string, unknown>[]);
+  const content = $derived($diagnosticsQuery.data?.content ?? null as ContentIndexStats | null);
+  const error = $derived($diagnosticsQuery.error?.message ?? '');
+  const loading = $derived($diagnosticsQuery.isPending);
+  let trace = $state<PerformanceTrace[]>([]);
+  let recording = $state(isPerformanceRecording());
+  async function copyReport() {
+    await navigator.clipboard.writeText(JSON.stringify({ captured_at: new Date().toISOString(), entries: trace }, null, 2));
+  }
+  function toggleRecording() { recording = !recording; setPerformanceRecording(recording); }
 
   const duration = (milliseconds: number) => milliseconds < 1_000
     ? `${Math.round(milliseconds)} ms`
@@ -20,19 +29,7 @@
   const stages = $derived(startup?.stages ?? []);
   const startupTime = $derived(startup?.module_elapsed_ms ?? 0);
 
-  onMount(async () => {
-    try {
-      const result = await Promise.all([api.health(), api.startupDiagnostics(), api.epubDiagnostics(), api.contentIndexStats()]);
-      health = result[0];
-      startup = result[1] as StartupDiagnostics;
-      epub = result[2];
-      content = result[3];
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : 'Could not load diagnostics. Try restarting Library.';
-    } finally {
-      loading = false;
-    }
-  });
+  $effect(() => subscribePerformanceTrace((entries) => { trace = entries; }));
 </script>
 
 <div class="mx-auto w-full max-w-6xl space-y-8 pb-10">
@@ -76,6 +73,11 @@
           {#each stages as stage}<div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-5 py-3"><div class="min-w-0"><p class="truncate text-sm font-medium capitalize">{stage.stage.replaceAll('_', ' ')}</p><div class="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-3"><div class="h-full rounded-full bg-accent" style:width={`${Math.max(3, (stage.duration_ms / Math.max(...stages.map((item) => item.duration_ms))) * 100)}%`}></div></div></div><span class="text-sm tabular-nums text-text-secondary">{duration(stage.duration_ms)}</span></div>{/each}
         </div>
       {:else}<p class="px-5 py-8 text-sm text-text-muted">No startup timings were recorded.</p>{/if}
+    </section>
+
+    <section class="rounded-xl border border-border bg-surface-1">
+      <div class="flex flex-wrap items-end justify-between gap-3 border-b border-border px-5 py-4"><div><h3 class="font-semibold">Session Performance</h3><p class="mt-1 text-sm text-text-secondary">Sanitized request, navigation, reader, and main-thread timings. Capture is local to this session.</p></div><div class="flex gap-2"><button class={`rounded border border-border px-3 py-1.5 text-xs hover:bg-surface-2 ${recording ? 'bg-error/10 text-error' : 'text-text-secondary'}`} onclick={toggleRecording}>{recording ? 'Stop recording' : 'Record performance'}</button><button class="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" disabled={!trace.length} onclick={copyReport}>Copy report</button><button class="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" onclick={clearPerformanceTrace}>Clear</button></div></div>
+      {#if trace.length}<div class="max-h-80 divide-y divide-border overflow-auto">{#each [...trace].reverse() as entry (entry.id)}<div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-5 py-3"><div class="min-w-0"><p class="truncate text-sm font-medium">{entry.name}</p><p class="text-xs capitalize text-text-muted">{entry.kind}{entry.bytes !== undefined ? ` · ${(entry.bytes / 1024 / 1024).toFixed(2)} MB` : ''}{entry.status !== undefined ? ` · ${entry.status === 0 ? 'failed' : entry.status}` : ''}{entry.serverDuration !== undefined ? ` · runtime ${duration(entry.serverDuration)}` : ''}</p></div><span class="text-sm tabular-nums text-text-secondary">{duration(entry.duration)}</span></div>{/each}</div>{:else}<p class="px-5 py-8 text-sm text-text-muted">No performance events captured in this session yet.</p>{/if}
     </section>
 
     <section class="rounded-xl border border-border bg-surface-1">

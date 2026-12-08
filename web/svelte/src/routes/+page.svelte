@@ -1,28 +1,52 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { onMount } from 'svelte';
-  import { api, type ContentIndexStats, type ReadingDashboard, type Stats } from '$lib/api';
+  import { createQuery } from '@tanstack/svelte-query';
+  import { runtimeQueries } from '$lib/runtimeQueries';
+  import { startPerformanceJourney } from '$lib/performanceTrace';
+  import { api } from '$lib/api';
+  import { warmEpub } from '$lib/epubCache';
 
-  let reading = $state<ReadingDashboard | null>(null);
-  let stats = $state<Stats | null>(null);
-  let index = $state<ContentIndexStats | null>(null);
-  let error = $state('');
+  const startup = startPerformanceJourney('startup');
+  let startupReported = false;
+
+  const settingsQuery = createQuery(runtimeQueries.settings());
+  const dashboardQuery = createQuery(runtimeQueries.dashboard());
+  const statsQuery = createQuery(runtimeQueries.stats());
+  const indexQuery = createQuery(runtimeQueries.contentIndexStats());
+  const reading = $derived($dashboardQuery.data ?? null);
+  const stats = $derived($statsQuery.data ?? null);
+  const index = $derived($indexQuery.data ?? null);
+  const error = $derived(
+    $settingsQuery.error?.message ?? $dashboardQuery.error?.message ?? $statsQuery.error?.message ?? $indexQuery.error?.message ?? '',
+  );
 
   const typeCount = $derived(stats ? Object.values(stats.by_type).reduce((total, count) => total + count, 0) : 0);
   const indexedPercent = $derived(index && index.total > 0 ? Math.round((index.indexed / index.total) * 100) : 0);
   const indexLabel = $derived(!index ? 'Loading' : index.pending > 0 ? `${index.pending} awaiting index` : index.failed > 0 ? `${index.failed} need attention` : 'Up to date');
   const formatDate = (value: string) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(value));
 
-  onMount(async () => {
-    try {
-      // The packaged EPUB smoke harness boots the app at the home route and
-      // expects the seeded fixture to open in the reader without interaction.
-      const settings = await api.settings();
-      if (settings.smoke_item_id) void goto(`/reader/${settings.smoke_item_id}`);
-      [reading, stats, index] = await Promise.all([api.readingDashboard(), api.stats(), api.contentIndexStats()]);
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : 'Could not load your library overview.';
-    }
+  $effect(() => {
+    if (startupReported || !reading || !stats || !index) return;
+    startupReported = true;
+    startup.stage('dashboard data ready');
+    requestAnimationFrame(() => startup.stage('dashboard frame ready'));
+  });
+
+  $effect(() => {
+    // The packaged EPUB smoke harness boots the app at the home route and
+    // expects the seeded fixture to open in the reader without interaction.
+    const smokeId = $settingsQuery.data?.smoke_item_id;
+    if (!smokeId) return;
+    void (async () => {
+      if ($settingsQuery.data?.smoke_prewarm) {
+        const item = await api.item(smokeId);
+        if (item.filename.toLowerCase().endsWith('.epub')) {
+          const warmed = await warmEpub(smokeId);
+          await warmed.opening;
+        }
+      }
+      await goto(`/reader/${smokeId}`);
+    })();
   });
 </script>
 

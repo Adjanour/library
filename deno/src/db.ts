@@ -500,6 +500,24 @@ export class DB {
       this.conn.exec("CREATE INDEX IF NOT EXISTS idx_annotations_item ON annotations(item_id, created_at DESC)");
       this.conn.exec("PRAGMA user_version = 11");
     }
+    if (version < 12) {
+      for (const statement of [
+        "ALTER TABLE items ADD COLUMN work_type TEXT NOT NULL DEFAULT 'needs_review'",
+        "ALTER TABLE items ADD COLUMN managed INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE items ADD COLUMN source_path TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE items ADD COLUMN organization_status TEXT NOT NULL DEFAULT 'unorganized'",
+        "ALTER TABLE items ADD COLUMN enrichment_attempted_at DATETIME",
+      ]) {
+        try { this.conn.exec(statement); } catch { /* column already exists */ }
+      }
+      this.conn.exec(`
+        CREATE TABLE IF NOT EXISTS organization_batches (id TEXT PRIMARY KEY, status TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, applied_at DATETIME, summary_json TEXT NOT NULL DEFAULT '{}');
+        CREATE TABLE IF NOT EXISTS organization_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id TEXT NOT NULL REFERENCES organization_batches(id) ON DELETE CASCADE, item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE, selected INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'planned', work_type TEXT NOT NULL, destination_path TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', confidence REAL NOT NULL DEFAULT 0, result_json TEXT NOT NULL DEFAULT '{}', UNIQUE(batch_id, item_id));
+        CREATE INDEX IF NOT EXISTS idx_organization_entries_batch ON organization_entries(batch_id);
+        CREATE INDEX IF NOT EXISTS idx_items_managed ON items(managed, organization_status);
+      `);
+      this.conn.exec("PRAGMA user_version = 12");
+    }
     this.conn.exec(
       "CREATE INDEX IF NOT EXISTS idx_sessions_item ON reading_sessions(item_id)",
     );
@@ -1520,7 +1538,7 @@ export class DB {
       existing?.progress_percent ?? 0,
       update.progress_percent,
     );
-    const finished = existing?.status === "finished" || furthest >= 100;
+    const finished = existing?.status === "finished";
     const status: ReadingStatus = finished
       ? "finished"
       : furthest > 0

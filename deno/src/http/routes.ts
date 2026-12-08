@@ -23,6 +23,7 @@ export function createRuntimeRoutes(
   db: DB,
   application: Application,
   version: string,
+  performanceTraceEnabled = false,
 ) {
   const app = new Hono();
   const reading = new ReadingService(db);
@@ -40,6 +41,7 @@ export function createRuntimeRoutes(
         native_bindings: false,
         file_dialogs: false,
         notifications: false,
+        performance_trace: performanceTraceEnabled,
       },
       schema_version: db.schemaVersion,
       lifecycle_state: application.state,

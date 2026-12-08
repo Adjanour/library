@@ -42,6 +42,23 @@ xvfb-run -a installer/scripts/validate-desktop-epub.sh \
 
 This generates a minimal EPUB fixture, starts the packaged app with that item selected, and waits for a successful rendition-attempt diagnostic. On failure it prints the per-method timing and iframe state captured by the reader.
 
+For the packaged reader workflows on Linux, pass an EPUB and a two-page PDF with
+an outline entry named **Second page** pointing to page 2:
+
+```bash
+xvfb-run -a deno run --allow-all installer/tests/desktop_reader_workflow.ts \
+  dist/app/app /path/to/fixture.epub /path/to/fixture.pdf
+```
+
+This uses an isolated catalog and drives the packaged app’s HTTP frontend in
+Chromium (`CHROMIUM_BIN` can override the executable). For native CEF rendering,
+run the trace check for each format using a separate fixture database:
+
+```bash
+xvfb-run -a bash installer/scripts/validate-desktop-reader-trace.sh \
+  dist/app/app pdf /tmp/library-pdf-smoke.db /path/to/fixture.pdf
+```
+
 The validator waits for the embedded server, requests `/api/health`, and asks the app to quit cleanly.
 
 ## CI builds

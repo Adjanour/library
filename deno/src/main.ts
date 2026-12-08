@@ -32,9 +32,15 @@ import { ThumbnailService } from "./application/thumbnails.ts";
 import { extractDocumentContent } from "./content.ts";
 import { EnrichmentService } from "./application/enrichment.ts";
 import { GrobidService } from "./application/grobid.ts";
+import { OrganizationService } from "./application/organization.ts";
 
 const moduleStartedAt = performance.now();
 const app = new Hono();
+app.use("/api/*", async (context, next) => {
+  const startedAt = performance.now();
+  await next();
+  context.header("Server-Timing", `runtime;dur=${(performance.now() - startedAt).toFixed(2)}`);
+});
 const databaseStartedAt = performance.now();
 const db = new DB(Deno.env.get("LIBRARY_DB_PATH") || undefined);
 const APP_VERSION = "0.2.0";
@@ -50,11 +56,15 @@ const scanning = new ScanningService(db);
 const files = new FilesService(db);
 const thumbnails = new ThumbnailService(db);
 const enrichment = new EnrichmentService();
+const organization = new OrganizationService(db, enrichment);
 const grobid = new GrobidService();
 const epubDiagnostics: Array<Record<string, unknown>> = [];
+const performanceDiagnostics: Array<Record<string, unknown>> = [];
+const performanceTraceEnabled = true;
+const performanceSessionPath = join(appCacheRoot(), "library", "performance-session.jsonl");
 application.recordStage("services", performance.now() - servicesStartedAt);
 
-app.route("/", createRuntimeRoutes(db, application, APP_VERSION));
+app.route("/", createRuntimeRoutes(db, application, APP_VERSION, performanceTraceEnabled));
 
 function respond<T>(result: Result<T>): Response {
   return match(result, {
@@ -150,6 +160,28 @@ app.post("/api/items/:id/enrich", async (c) => {
   return Response.json({ saved: saved.value, suggestions: library.suggestions(id.value) });
 });
 
+app.post("/api/organization/enrich-missing", async () =>
+  Response.json(await organization.enrichMissing()));
+
+app.post("/api/organization/prepare", () => {
+  const prepared = organization.prepare();
+  return "error" in prepared
+    ? Response.json({ error: prepared.error }, { status: 400 })
+    : Response.json(prepared, { status: 201 });
+});
+
+app.get("/api/organization/:id", (c) =>
+  Response.json({ id: c.req.param("id"), entries: organization.entries(c.req.param("id")) }));
+
+app.post("/api/organization/:id/apply", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const itemIDs = body && typeof body === "object" && Array.isArray((body as { item_ids?: unknown }).item_ids)
+    ? (body as { item_ids: unknown[] }).item_ids.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
+    : [];
+  if (!itemIDs.length) return Response.json({ error: "Select at least one planned item." }, { status: 400 });
+  return Response.json(await organization.apply(c.req.param("id"), itemIDs));
+});
+
 app.post("/api/items/:id/extract-grobid", async (c) => {
   const id = parseId(c.req.param("id"));
   if (!id.ok) return respond(id);
@@ -187,9 +219,11 @@ app.get("/api/settings", () =>
     catalog_page_size: settings.catalogPageSize(),
     platform: Deno.build.os,
     version: APP_VERSION,
-    smoke_item_id: Number(Deno.env.get("LIBRARY_EPUB_SMOKE_ID")) || undefined,
+    smoke_item_id: Number(Deno.env.get("LIBRARY_SMOKE_ITEM_ID") || Deno.env.get("LIBRARY_EPUB_SMOKE_ID")) || undefined,
+    smoke_prewarm: Deno.env.get("LIBRARY_SMOKE_PREWARM") === "1",
     reading_preferences: settings.readerPreferences(),
     grobid_configured: grobid.configured,
+    managed_library_root: organization.managedRoot(),
   }));
 
 app.put("/api/settings/reading", async (c) => {
@@ -221,6 +255,40 @@ app.post("/api/diagnostics/epub", async (c) => {
   return c.json({ ok: true }, 201);
 });
 
+app.get("/api/diagnostics/performance", () => {
+  if (!performanceTraceEnabled) return Response.json({ error: "not enabled" }, { status: 404 });
+  return Response.json(performanceDiagnostics);
+});
+
+app.post("/api/diagnostics/performance", async (c) => {
+  if (!performanceTraceEnabled) return Response.json({ error: "not enabled" }, { status: 404 });
+  const body = await c.req.json().catch(() => null);
+  const entries = body && typeof body === "object" && Array.isArray((body as { entries?: unknown }).entries)
+    ? (body as { entries: unknown[] }).entries
+    : [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const candidate = entry as Record<string, unknown>;
+    const kind = typeof candidate.kind === "string" ? candidate.kind : "";
+    const name = typeof candidate.name === "string" ? candidate.name.slice(0, 120) : "";
+    const duration = typeof candidate.duration === "number" && Number.isFinite(candidate.duration)
+      ? Math.round(candidate.duration * 100) / 100
+      : null;
+    if (!name || duration === null || !["stage", "long-task", "long-frame"].includes(kind)) continue;
+    const sanitized = {
+      timestamp: new Date().toISOString(), kind, name, duration,
+      ...(candidate.journey === "startup" || candidate.journey === "epub" || candidate.journey === "pdf"
+        ? { journey: candidate.journey }
+        : {}),
+    };
+    performanceDiagnostics.push(sanitized);
+    await Deno.mkdir(dirname(performanceSessionPath), { recursive: true });
+    await Deno.writeTextFile(performanceSessionPath, `${JSON.stringify(sanitized)}\n`, { create: true, append: true });
+  }
+  if (performanceDiagnostics.length > 400) performanceDiagnostics.splice(0, 200);
+  return c.json({ ok: true }, 201);
+});
+
 app.put("/api/settings", async (c) => {
   const parsed = SettingsSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
@@ -239,6 +307,14 @@ app.put("/api/settings", async (c) => {
     platform: Deno.build.os,
     version: APP_VERSION,
   });
+});
+
+app.put("/api/settings/managed-library", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const root = body && typeof body === "object" && typeof (body as { root?: unknown }).root === "string"
+    ? (body as { root: string }).root : "";
+  const saved = await organization.saveManagedRoot(root);
+  return saved.ok ? Response.json({ managed_library_root: saved.root }) : Response.json({ error: saved.error }, { status: 400 });
 });
 
 // Collections

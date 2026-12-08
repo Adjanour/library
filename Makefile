@@ -10,7 +10,7 @@ all: build test
 build: build-web build-server build-tui build-organize
 
 build-web:
-	cd web/svelte && npm run build
+	cd web/svelte && pnpm run build
 
 build-organize:
 	go build -o $(ORGANIZE_BIN) ./cmd/organize
@@ -27,7 +27,7 @@ test-go:
 	go test ./...
 
 test-ts:
-	cd web && npm test -- --run
+	cd web && pnpm test -- --run
 
 clean:
 	rm -f $(SERVER_BIN) $(TUI_BIN) $(ORGANIZE_BIN)
