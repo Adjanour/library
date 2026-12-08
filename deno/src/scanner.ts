@@ -191,14 +191,56 @@ function hasAuthorMarker(s: string): boolean {
   return /\b[a-z]+\d\b/.test(s);
 }
 
+const AUTHORISH = /^[A-Z][\p{L} .,'’&;–—-]{1,79}$/u;
+const AUTHOR_SUBTITLE_NOUNS =
+  /\b(edition|handbook|handbooks|guide|guides|introduction|intro|primer|principles|notes|note|volume|part|version|series|review|tutorial|coursework|course)\b/i;
+
+function looksLikeAuthor(segment: string): boolean {
+  const s = segment.trim();
+  if (!s || s.length > 80) return false;
+  if (!AUTHORISH.test(s)) return false;
+  // Articles must be standalone words; "A." in "A. M. Turing" is an initial.
+  if (/^(?:a|an|the)\s/i.test(s)) return false;
+  if (AUTHOR_SUBTITLE_NOUNS.test(s)) return false;
+  // Subtitle prose usually carries lowercase stop words between its words;
+  // author lists are name tokens, initials, and separators like "and"/"&".
+  if (/\b(the|of|with|for|in|on|to|from|by|at|a|an)\b/.test(s)) return false;
+  const words = s.split(/\s+/);
+  if (words.length > 12) return false;
+  return true;
+}
+
+export function splitTitleAuthor(
+  filename: string,
+): { title: string; authors: string } {
+  let stem = basename(filename, extname(filename));
+  stem = stem.replaceAll(ZLIBRARY_SK, "");
+  stem = stem.replaceAll(ZLIB_ORG, "");
+  stem = stem.replaceAll(ONELIB_SK, "");
+  stem = stem.replaceAll(ZLIBRARY_CAP, "");
+  stem = stem.replaceAll(TRAILING_NUMS, "");
+  stem = stem.replaceAll(PARENS, "");
+  stem = stem.replaceAll(WHITESPACE, " ").trim();
+
+  // Legacy library layout: "Author — Title" (em dash separates author first).
+  const emDash = stem.split(" — ");
+  if (emDash.length === 2 && looksLikeAuthor(emDash[0]!)) {
+    return { title: emDash[1]!.trim(), authors: emDash[0]!.trim() };
+  }
+  // Migration layout: "Title - Author" (the last " - " segment is the author).
+  const hyphen = stem.lastIndexOf(" - ");
+  if (hyphen > 0) {
+    const authorPart = stem.slice(hyphen + 3);
+    const titlePart = stem.slice(0, hyphen);
+    if (looksLikeAuthor(authorPart)) {
+      return { title: titlePart.trim(), authors: authorPart.trim() };
+    }
+  }
+  return { title: stem, authors: "" };
+}
+
 export function extractTitle(filename: string): string {
-  let title = basename(filename, extname(filename));
-  title = title.replaceAll(ZLIBRARY_SK, "");
-  title = title.replaceAll(ZLIB_ORG, "");
-  title = title.replaceAll(ONELIB_SK, "");
-  title = title.replaceAll(ZLIBRARY_CAP, "");
-  title = title.replaceAll(TRAILING_NUMS, "");
-  title = title.replaceAll(PARENS, "");
+  let title = splitTitleAuthor(filename).title;
   title = title.replaceAll(CLEAN_TITLE, " ");
   title = title.replaceAll(WHITESPACE, " ");
   return title.trim();
@@ -215,6 +257,8 @@ function titleCaseFilename(filename: string): string {
 }
 
 export function extractAuthors(filename: string): string {
+  const split = splitTitleAuthor(filename);
+  if (split.authors) return split.authors;
   const matches = [...filename.matchAll(AUTHOR_PARENS)];
   if (matches.length > 0) {
     const authors = matches
@@ -960,13 +1004,20 @@ export async function scanDirectory(
 
     // Add new files not already in DB
     const existingPaths = new Set(db.getAllPaths());
+    // A managed copy remains the canonical record while its untouched source
+    // stays on disk. Do not recreate that source as a visible duplicate on a
+    // later scan.
+    const retainedSourcePaths = new Set(
+      db.getAllItems().filter((item) => item.managed && item.source_path)
+        .map((item) => item.source_path!),
+    );
     const needsMetadataBackfill = new Set(
       dbItems.filter((item) => !item.content_hash).map((item) => item.path),
     );
     const files: string[] = [];
     for (const fullPath of diskPaths) {
       if (
-        force || !existingPaths.has(fullPath) ||
+        ((force || !existingPaths.has(fullPath)) && !retainedSourcePaths.has(fullPath)) ||
         needsMetadataBackfill.has(fullPath)
       ) {
         files.push(fullPath);

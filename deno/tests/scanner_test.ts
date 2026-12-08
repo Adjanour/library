@@ -43,6 +43,59 @@ Deno.test("extractAuthors reads parenthesized names", () => {
   }
 });
 
+Deno.test("extractTitle splits the 'Title - Author' migration layout", () => {
+  const cases = [
+    {
+      input: "Operating System Concepts - Abraham Silberschatz, Peter Baer Galvin and Greg Gagne.pdf",
+      want: "Operating System Concepts",
+    },
+    {
+      input: "Grokking Algorithms - Aditya Y. Bhargava.pdf",
+      want: "Grokking Algorithms",
+    },
+    {
+      input: "CV - Bernard Kirk Adjarnor Katamanso (variant 1).pdf",
+      want: "CV",
+    },
+  ];
+
+  for (const { input, want } of cases) {
+    assertEquals(extractTitle(input), want, `failed for: ${input}`);
+  }
+});
+
+Deno.test("extractAuthors reads the trailing author of the migration layout", () => {
+  const cases = [
+    {
+      input: "Operating System Concepts - Abraham Silberschatz, Peter Baer Galvin and Greg Gagne.pdf",
+      want: "Abraham Silberschatz, Peter Baer Galvin and Greg Gagne",
+    },
+    {
+      input: "Grokking Algorithms - Aditya Y. Bhargava.pdf",
+      want: "Aditya Y. Bhargava",
+    },
+    // Subtitle-like segments stay part of the title, not an author.
+    { input: "Clean Code - A Handbook.pdf", want: "" },
+    // Paren groups keep the legacy behavior: they are treated as author groups.
+    { input: "Design Patterns (Gang of Four).pdf", want: "Gang of Four" },
+  ];
+
+  for (const { input, want } of cases) {
+    assertEquals(extractAuthors(input), want, `failed for: ${input}`);
+  }
+});
+
+Deno.test("extractTitle keeps the legacy 'Author — Title' em-dash layout", () => {
+  assertEquals(
+    extractTitle("A. M. Turing — On Computable Numbers, with an Application.pdf"),
+    "On Computable Numbers with an Application",
+  );
+  assertEquals(
+    extractAuthors("A. M. Turing — On Computable Numbers, with an Application.pdf"),
+    "A. M. Turing",
+  );
+});
+
 Deno.test("extractYear finds 4-digit years", () => {
   const cases = [
     { input: "book 2020.pdf", want: 2020 },
