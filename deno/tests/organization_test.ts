@@ -40,6 +40,30 @@ Deno.test("organization plans and verifies a canonical copy without deleting its
   await Deno.remove(temp, { recursive: true });
 });
 
+Deno.test("organization classify prefers recorded metadata evidence", async () => {
+  const temp = await Deno.makeTempDir();
+  const source = join(temp, "evidence.pdf");
+  await Deno.writeTextFile(source, "evidence-backed");
+  const db = new DB(":memory:");
+  db.connection.prepare(
+    "INSERT INTO items (title,authors,path,filename,type,size) VALUES (?,?,?,?,?,?)",
+  ).run("A Paper Title", "Some Author", source, "evidence.pdf", "book", 15);
+  const id = (db.connection.prepare("SELECT id FROM items LIMIT 1").get() as { id: number }).id;
+  const insertEvidence = db.connection.prepare(
+    `INSERT INTO metadata_evidence (item_id, field, value, source, confidence, extractor_version)
+     VALUES (?,?,?,?,?,?)`,
+  );
+  insertEvidence.run(id, "doi", "10.1000/evidence", "pdf_text", 0.98, "local-v1");
+  const service = new OrganizationService(db, new EnrichmentService());
+  await service.saveManagedRoot(join(temp, "managed"));
+  const prepared = service.prepare();
+  if ("error" in prepared) throw new Error(prepared.error);
+  assertEquals(prepared.entries[0]?.work_type, "paper");
+  assertEquals(prepared.entries[0]?.reason, "DOI evidence");
+  db.close();
+  await Deno.remove(temp, { recursive: true });
+});
+
 Deno.test("organization holds unsafe or uncertain records for review", async () => {
   const temp = await Deno.makeTempDir();
   const source = join(temp, "unknown.pdf");
