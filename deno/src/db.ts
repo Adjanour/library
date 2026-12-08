@@ -1155,6 +1155,34 @@ export class DB {
 
   upsertItem(item: Item): Result<void> {
     return fromTryCatch(() => {
+      this.conn.exec("BEGIN IMMEDIATE");
+      try {
+        this.upsertOne(item);
+        this.conn.exec("COMMIT");
+      } catch (error) {
+        this.conn.exec("ROLLBACK");
+        throw error;
+      }
+    });
+  }
+
+  /** Bulk variant: all rows commit or roll back as one transaction. */
+  upsertItems(items: Item[]): Result<number> {
+    return fromTryCatch(() => {
+      this.conn.exec("BEGIN IMMEDIATE");
+      try {
+        for (const item of items) this.upsertOne(item);
+        this.conn.exec("COMMIT");
+      } catch (error) {
+        this.conn.exec("ROLLBACK");
+        throw error;
+      }
+      return items.length;
+    });
+  }
+
+  private upsertOne(item: Item): void {
+    {
       const existing = this.conn.prepare(
         "SELECT * FROM items WHERE path = ?",
       ).get(item.path) as Item | undefined;
@@ -1233,7 +1261,7 @@ export class DB {
           );
       }
       this.recordMetadataEvidence(existing.id, item.metadata_evidence ?? []);
-    });
+    }
   }
 
   recordMetadataEvidence(itemID: number, evidence: MetadataEvidence[]): void {

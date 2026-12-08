@@ -367,7 +367,15 @@ export function extractTitleFromFirstPageText(text: string): string {
 }
 
 async function runCommand(cmd: string, args: string[]): Promise<string> {
-  const command = new Deno.Command(cmd, {
+  const deno = (globalThis as typeof globalThis & {
+    Deno: {
+      Command: new (
+        cmd: string,
+        options: { args: string[]; stdout: "piped"; stderr: "null" },
+      ) => { output(): Promise<{ stdout: Uint8Array }> };
+    };
+  }).Deno;
+  const command = new deno.Command(cmd, {
     args,
     stdout: "piped",
     stderr: "null",
@@ -653,19 +661,32 @@ export function parseFile(path: string): Partial<Item> {
 
 function wordBoundaryPattern(p: string): RegExp {
   const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`\\b${escaped}\\b`);
+  // Tolerate simple plurals so "algorithm" matches "algorithms" too.
+  return new RegExp(`\\b${escaped}(?:s|es)?\\b`, "i");
 }
 
 const CATEGORY_RULES: { patterns: string[]; category: string }[] = [
-  { patterns: ["thesis"], category: "thesis" },
-  { patterns: ["papers", "research"], category: "research" },
+  { patterns: ["thesis", "dissertation"], category: "thesis" },
+  {
+    patterns: ["papers", "research", "arxiv", "proceedings", "journal"],
+    category: "research",
+  },
   {
     patterns: ["interview", "leetcode", "dsa", "coding interview"],
     category: "interview-prep",
   },
   {
-    patterns: ["system design", "architecture", "distributed system"],
-    category: "system-design",
+    patterns: ["compiler", "interpreters", "programming language", "parser"],
+    category: "compilers",
+  },
+  {
+    patterns: ["operating system", "linux kernel", "unix", "kernel"],
+    category: "systems",
+  },
+  { patterns: ["network", "tcp", "http", "protocol"], category: "networking" },
+  {
+    patterns: ["database", "sql", "postgresql", "nosql", "redis", "mongodb"],
+    category: "databases",
   },
   {
     patterns: [
@@ -673,58 +694,19 @@ const CATEGORY_RULES: { patterns: string[]; category: string }[] = [
       "deep learning",
       "neural",
       "artificial intelligence",
-      "ai",
       "llm",
       "large language model",
       "transformer",
-      "gpt",
       "natural language processing",
       "nlp",
       "computer vision",
+      "data science",
     ],
     category: "machine-learning",
   },
   {
-    patterns: ["compiler", "interpreters", "programming language", "parser"],
-    category: "compilers",
-  },
-  { patterns: ["operating system", "linux kernel", "os"], category: "systems" },
-  { patterns: ["network", "tcp", "http", "protocol"], category: "networking" },
-  {
-    patterns: ["database", "sql", "postgresql", "nosql", "redis", "mongodb"],
-    category: "databases",
-  },
-  { patterns: ["python"], category: "python" },
-  {
-    patterns: [
-      "javascript",
-      "react",
-      "vue",
-      "typescript",
-      "node",
-      "web",
-      "css",
-      "html",
-    ],
-    category: "web-dev",
-  },
-  { patterns: ["golang", "go", "goroutine"], category: "go" },
-  {
-    patterns: [
-      "docker",
-      "kubernetes",
-      "devops",
-      "ci cd",
-      "terraform",
-      "ansible",
-    ],
-    category: "devops",
-  },
-  { patterns: ["algorithm", "data structure"], category: "algorithms" },
-  {
     patterns: [
       "security",
-      "crypto",
       "cryptography",
       "cybersecurity",
       "vulnerability",
@@ -733,26 +715,49 @@ const CATEGORY_RULES: { patterns: string[]; category: string }[] = [
     category: "security",
   },
   {
-    patterns: [
-      "design pattern",
-      "software design",
-      "clean code",
-      "refactoring",
-    ],
+    patterns: ["docker", "kubernetes", "devops", "ci cd", "terraform", "ansible"],
+    category: "devops",
+  },
+  { patterns: ["algorithm", "data structure"], category: "algorithms" },
+  {
+    patterns: ["design pattern", "software design", "clean code", "refactoring"],
     category: "software-design",
   },
   {
-    patterns: ["agile", "project management", "scrum"],
+    patterns: [
+      "haskell", "ocaml", "elixir", "erlang", "clojure", "lisp", "scheme",
+      "functional programming", "lambda calculus",
+    ],
+    category: "functional-programming",
+  },
+  {
+    patterns: ["rust", "zig", "systems programming"],
+    category: "systems-programming",
+  },
+  {
+    patterns: ["architecture", "distributed system", "microservice", "scalability"],
+    category: "system-design",
+  },
+  {
+    patterns: ["python", "django", "pandas", "numpy"],
+    category: "python",
+  },
+  { patterns: ["golang"], category: "go" },
+  {
+    patterns: [
+      "javascript", "react", "vue", "typescript", "node", "web",
+      "css", "html", "svelte",
+    ],
+    category: "web-dev",
+  },
+  {
+    patterns: ["management", "agile", "project management", "scrum", "leadership"],
     category: "management",
   },
   {
     patterns: [
-      "math",
-      "numerical",
-      "geometry",
-      "statistics",
-      "linear algebra",
-      "calculus",
+      "math", "numerical", "geometry", "statistics", "linear algebra",
+      "calculus", "probability",
     ],
     category: "mathematics",
   },
@@ -765,7 +770,7 @@ const CATEGORY_RULES: { patterns: string[]; category: string }[] = [
     category: "biology",
   },
   {
-    patterns: ["philosophy", "african", "nkrumah", "pan african"],
+    patterns: ["philosophy", "african", "nkrumah", "pan african", "stoic", "ethics"],
     category: "philosophy",
   },
   {
@@ -776,9 +781,8 @@ const CATEGORY_RULES: { patterns: string[]; category: string }[] = [
     patterns: ["economics", "finance", "investing", "stock", "trading"],
     category: "economics",
   },
-  { patterns: ["stoic", "ethics"], category: "philosophy" },
   {
-    patterns: ["self help", "productivity", "habit", "mindfulness"],
+    patterns: ["productivity", "habit", "mindfulness", "essentialism"],
     category: "self-help",
   },
   {
@@ -787,16 +791,19 @@ const CATEGORY_RULES: { patterns: string[]; category: string }[] = [
   },
 ];
 
-export function guessCategory(path: string, filename: string): string {
-  const lowerPath = path.toLowerCase();
-  const lowerFilename = filename.toLowerCase();
-  const normalizedPath = lowerPath.replaceAll("-", " ");
-  const normalizedFilename = lowerFilename.replaceAll("-", " ");
+// Library boilerplate that must never contribute a category or tag match:
+// container folders, author placeholders, years, ISBNs, download-site marks.
+const PATH_NOISE =
+  /(managed ?library|\/books?\/|\/papers?\/|\/theses?\/|unknown authors?|\b(19|20)\d{2}\b|\[\d+\]|z-?lib[a-z.]*)/gi;
+
+export function guessCategory(title: string, path: string, filename: string): string {
+  const haystack = `${title} ${path} ${filename}`
+    .toLowerCase()
+    .replaceAll(PATH_NOISE, " ");
 
   for (const rule of CATEGORY_RULES) {
     for (const p of rule.patterns) {
-      const re = wordBoundaryPattern(p);
-      if (re.test(normalizedPath) || re.test(normalizedFilename)) {
+      if (wordBoundaryPattern(p).test(haystack)) {
         return rule.category;
       }
     }
@@ -827,21 +834,36 @@ const TAG_MAP: Record<string, string> = {
   "modern": "modern",
 };
 
-export function guessTags(path: string, filename: string): string {
-  const lower = (filename + " " + path).toLowerCase();
-  const tags: string[] = [];
+const TAG_WORD = /\b[\w'’-]+\b/g;
 
+export function guessTags(title: string, path: string, filename: string, ext: string): string {
+  const haystack = `${title} ${filename} ${path}`
+    .toLowerCase()
+    .replaceAll(PATH_NOISE, " ");
+  const words = new Set(haystack.match(TAG_WORD) ?? []);
+
+  const tags: string[] = [];
   for (const [keyword, tag] of Object.entries(TAG_MAP)) {
-    if (lower.includes(keyword)) {
+    // Word-boundary match on the keyword's own tokens ("case study" needs
+    // both words adjacent, so check phrase keywords on the haystack first).
+    if (keyword.includes(" ")) {
+      if (haystack.includes(keyword)) tags.push(tag);
+    } else if (words.has(keyword)) {
       tags.push(tag);
     }
   }
 
-  if (lower.includes("z-library") || lower.includes("z-lib")) {
-    tags.push("ebook-download");
-  }
+  if (/z-?lib/.test(haystack)) tags.push("ebook-download");
 
-  return tags.join(",");
+  const edition = filename.match(/\b(\d+)(?:st|nd|rd|th) edition\b/i) ??
+    title.match(/\b(\d+)(?:st|nd|rd|th) edition\b/i);
+  if (edition) tags.push(`${edition[1]}${edition[1] === "1" ? "st" : edition[1] === "2" ? "nd" : edition[1] === "3" ? "rd" : "th"}-edition`);
+
+  const normalizedExt = ext.toLowerCase();
+  if (normalizedExt === ".epub" || normalizedExt === ".mobi") tags.push("ebook");
+  if (normalizedExt === ".djvu") tags.push("scan");
+
+  return [...new Set(tags)].join(",");
 }
 
 export function guessPurpose(
@@ -892,6 +914,7 @@ export async function scanDirectory(
     // Collect all files on disk (recursive, max depth 10)
     const diskPaths = new Set<string>(); // full paths on disk
     const diskByName = new Map<string, string[]>(); // filename → [paths]
+    const diskSize = new Map<string, number>(); // path → size on disk
     const successfulRoots = new Set<string>();
     async function scanDir(dir: string, depth = 0): Promise<boolean> {
       if (depth > 10) return true;
@@ -904,18 +927,20 @@ export async function scanDirectory(
             if (!await scanDir(fullPath, depth + 1)) healthy = false;
           } else if (entry.isFile || entry.isSymlink) {
             // For symlinks, stat to resolve target
+            let stat: Deno.FileInfo;
             try {
-              const stat = await Deno.stat(fullPath);
-              if (stat.isDirectory) {
-                if (!await scanDir(fullPath, depth + 1)) healthy = false;
-                continue;
-              }
+              stat = await Deno.stat(fullPath);
             } catch {
               continue; // broken symlink
+            }
+            if (stat.isDirectory) {
+              if (!await scanDir(fullPath, depth + 1)) healthy = false;
+              continue;
             }
             const ext = extname(entry.name).toLowerCase();
             if (ext in SUPPORTED_EXTENSIONS) {
               diskPaths.add(fullPath);
+              diskSize.set(fullPath, stat.size);
               const arr = diskByName.get(entry.name) ?? [];
               arr.push(fullPath);
               diskByName.set(entry.name, arr);
@@ -964,37 +989,60 @@ export async function scanDirectory(
       }
     }
 
-    // Second pass: handle missing files
-    for (const item of dbItems) {
-      if (item.ignored || !isUnderSuccessfulRoot(item.path)) continue;
-      if (claimed.has(item.path)) continue;
-
-      // Try to find by filename only (first unclaimed match)
+    // Second pass: reconcile missing files. This is a hash join, not a scan
+    // per item: build size buckets for the missing items, then hash each
+    // unclaimed disk path at most once, and only when its size matches a
+    // bucket. One pass over the disk, one lookup per item.
+    const missingItems = dbItems.filter((item) =>
+      !item.ignored && isUnderSuccessfulRoot(item.path) && !claimed.has(item.path)
+    );
+    const sizeBuckets = new Map<number, Item[]>();
+    for (const item of missingItems) {
+      if (!item.content_hash) continue;
+      const bucket = sizeBuckets.get(item.size) ?? [];
+      bucket.push(item);
+      sizeBuckets.set(item.size, bucket);
+    }
+    const hashJoin = new Map<string, Item>(); // disk path → matched item
+    const matchedIds = new Set<number>(); // items matched by content hash
+    for (const item of missingItems) {
+      // Filename match is still the cheapest join key; content hash covers
+      // renames and moves.
       const filename = basename(item.path);
-      const candidates = diskByName.get(filename) ?? [];
-      let match = candidates.find((p) => !claimed.has(p));
-
-      // A content hash survives both renames and moves. Size is used as a
-      // cheap pre-filter so recovery does not hash the entire library.
-      if (!match && item.content_hash) {
-        for (const candidate of diskPaths) {
-          if (claimed.has(candidate)) continue;
-          try {
-            const stat = await Deno.stat(candidate);
-            if (stat.size !== item.size) continue;
-            if (await hashFor(candidate) === item.content_hash) {
-              match = candidate;
-              break;
-            }
-          } catch {
-            // The file may disappear during a scan; leave it for reconciliation.
-          }
-        }
+      const candidate = (diskByName.get(filename) ?? []).find((p) => !claimed.has(p));
+      if (candidate) {
+        hashJoin.set(candidate, item);
+        claimed.add(candidate);
       }
+    }
+    const unclaimed = [...diskPaths].filter((p) => !claimed.has(p));
+    const hashCandidates = unclaimed.filter((p) => {
+      const size = diskSize.get(p);
+      return size !== undefined && sizeBuckets.has(size);
+    });
+    const HASH_CONCURRENCY = 8;
+    for (let i = 0; i < hashCandidates.length; i += HASH_CONCURRENCY) {
+      const batch = hashCandidates.slice(i, i + HASH_CONCURRENCY);
+      await Promise.all(batch.map(async (candidate) => {
+        const hash = await hashFor(candidate).catch(() => undefined);
+        if (!hash) return; // file vanished mid-scan; leave for reconciliation
+        const bucket = sizeBuckets.get(diskSize.get(candidate)!);
+        if (!bucket) return;
+        // Synchronous find-and-claim after the await: single-threaded JS
+        // cannot interleave it, so each item matches at most one path.
+        const match = bucket.find((it) => it.content_hash === hash && !matchedIds.has(it.id));
+        if (match) {
+          matchedIds.add(match.id);
+          hashJoin.set(candidate, match);
+          claimed.add(candidate);
+        }
+      }));
+    }
 
+    for (const item of missingItems) {
+      const match = [...hashJoin.entries()].find(([, matched]) => matched.id === item.id)?.[0];
       if (match) {
         db.restorePath(item.id, match);
-        claimed.add(match);
         moved++;
       } else {
         db.markMissing(item.id);
@@ -1105,8 +1153,8 @@ export async function scanDirectory(
       }
 
       item.year = item.year || extractYear(filename);
-      item.category = item.category || guessCategory(path, filename);
-      item.tags = item.tags || guessTags(path, filename);
+      item.category = item.category || guessCategory(item.title ?? "", path, filename);
+      item.tags = item.tags || guessTags(item.title ?? "", path, filename, ext);
       item.purpose = item.purpose ||
         guessPurpose(
           item.title ?? "",

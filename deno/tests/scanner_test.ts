@@ -6,6 +6,8 @@ import {
   extractTitle,
   extractTitleFromFirstPageText,
   extractYear,
+  guessCategory,
+  guessTags,
   scanDirectory,
 } from "../src/scanner.ts";
 import { DB } from "../src/db.ts";
@@ -136,6 +138,57 @@ Deno.test("first-page title extraction rejects continuation lines", () => {
     ),
     "A Reliable Systems Paper",
   );
+});
+
+Deno.test("guessCategory matches words, not substrings, and ignores library noise", () => {
+  assertEquals(
+    guessCategory(
+      "Operating System Concepts",
+      "/home/bernard/ManagedLibrary/Books/Abraham Silberschatz/Operating System Concepts - Abraham Silberschatz.pdf",
+      "Operating System Concepts - Abraham Silberschatz.pdf",
+    ),
+    "systems",
+  );
+  // "os" no longer matches inside other words, and container folders don't count.
+  assertEquals(
+    guessCategory("Chaos Theory", "/home/bernard/ManagedLibrary/Books/x/", "Chaos Theory - x.pdf"),
+    "",
+  );
+  assertEquals(
+    guessCategory(
+      "Grokking Algorithms",
+      "/home/bernard/ManagedLibrary/Books/Aditya Y. Bhargava/",
+      "Grokking Algorithms - Aditya Y. Bhargava.pdf",
+    ),
+    "algorithms",
+  );
+  assertEquals(
+    guessCategory(
+      "Elixir in Action",
+      "/home/bernard/Documents/Books/",
+      "Elixir in Action (Second Edition) - Sasa Juric.pdf",
+    ),
+    "functional-programming",
+  );
+});
+
+Deno.test("guessTags uses word boundaries and records edition and format", () => {
+  const tags = guessTags(
+    "Advanced Algorithms: An illustrated guide",
+    "/home/bernard/ManagedLibrary/Books/Addy Osmani/",
+    "Advanced Algorithms - Addy Osmani (2023).pdf",
+    ".pdf",
+  );
+  assertEquals(tags.includes("guide"), true);
+  assertEquals(tags.includes("advanced"), true);
+
+  const epubTags = guessTags(
+    "Think Python",
+    "/home/bernard/ManagedLibrary/Books/Allen B. Downey/",
+    "Think Python - Allen B. Downey.epub",
+    ".epub",
+  );
+  assertEquals(epubTags.includes("ebook"), true);
 });
 
 Deno.test("scan marks missing files without deleting reading history", async () => {
