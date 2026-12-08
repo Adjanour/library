@@ -5,7 +5,7 @@ import { calculateContentHash, scanDirectory } from "../src/scanner.ts";
 import { EnrichmentService } from "../src/application/enrichment.ts";
 import { OrganizationService } from "../src/application/organization.ts";
 
-Deno.test("organization plans and verifies a canonical copy without deleting its source", async () => {
+Deno.test("organization moves a canonical copy into place and frees the source", async () => {
   const temp = await Deno.makeTempDir();
   const source = join(temp, "source.pdf");
   const managed = join(temp, "Managed Library");
@@ -28,14 +28,25 @@ Deno.test("organization plans and verifies a canonical copy without deleting its
   assertEquals(item.ok, true);
   if (item.ok) {
     assertEquals(item.value.managed, 1);
+    // Move semantics: source_path records the origin, but the file itself now
+    // lives only at the managed destination.
     assertEquals(item.value.source_path, source);
     assertEquals(await calculateContentHash(item.value.path), hash);
     assertEquals(basename(item.value.path).endsWith(".pdf"), true);
   }
-  assertExists(await Deno.stat(source));
+  const sourceGone = await (async () => {
+    try {
+      await Deno.stat(source);
+      return false;
+    } catch {
+      return true;
+    }
+  })();
+  assertEquals(sourceGone, true);
   const rescanned = await scanDirectory(db, [temp]);
   assertEquals(rescanned.ok, true);
-  assertEquals(db.getAllItems().length, 1);
+  // The moved file is the same catalog row — no duplicate reappears.
+  assertEquals(db.getAllItems().filter((i) => !i.ignored).length, 1);
   db.close();
   await Deno.remove(temp, { recursive: true });
 });

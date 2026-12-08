@@ -1126,7 +1126,9 @@ export class DB {
   }
 
   getAllPaths(): string[] {
-    const rows = this.conn.prepare("SELECT path FROM items WHERE ignored = 0")
+    // Includes ignored rows: this list exists so the scanner never re-adds a
+    // path the catalog already knows about, whatever its visibility.
+    const rows = this.conn.prepare("SELECT path FROM items")
       .all() as {
         path: string;
       }[];

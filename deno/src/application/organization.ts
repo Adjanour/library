@@ -233,11 +233,26 @@ export class OrganizationService {
           continue;
         } catch { /* safe */ }
         await Deno.mkdir(dirname(entry.destination_path), { recursive: true });
-        await Deno.copyFile(item.path, entry.destination_path);
+        // Move, don't copy: the catalog record follows the file, so disk space
+        // is not duplicated. rename is atomic within a filesystem; across
+        // filesystems we fall back to copy + verify + remove.
+        try {
+          await Deno.rename(item.path, entry.destination_path);
+        } catch {
+          await Deno.copyFile(item.path, entry.destination_path);
+          const moved = await calculateContentHash(entry.destination_path);
+          const original = await calculateContentHash(item.path);
+          if (moved !== original) {
+            await Deno.remove(entry.destination_path);
+            throw new Error("cross-device move verification failed");
+          }
+          await Deno.remove(item.path);
+        }
         const hash = await calculateContentHash(entry.destination_path);
         if (item.content_hash && hash !== item.content_hash) {
-          await Deno.remove(entry.destination_path);
-          throw new Error("copy verification failed");
+          // The catalog expects this exact content; put the file back.
+          await Deno.rename(entry.destination_path, item.path);
+          throw new Error("move verification failed");
         }
         itemUpdates.push({
           destination: entry.destination_path,
