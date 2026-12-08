@@ -367,15 +367,7 @@ export function extractTitleFromFirstPageText(text: string): string {
 }
 
 async function runCommand(cmd: string, args: string[]): Promise<string> {
-  const deno = (globalThis as typeof globalThis & {
-    Deno: {
-      Command: new (
-        cmd: string,
-        options: { args: string[]; stdout: "piped"; stderr: "null" },
-      ) => { output(): Promise<{ stdout: Uint8Array }> };
-    };
-  }).Deno;
-  const command = new deno.Command(cmd, {
+  const command = new Deno.Command(cmd, {
     args,
     stdout: "piped",
     stderr: "null",
