@@ -67,7 +67,7 @@
 </script>
 
 <div class="mx-auto max-w-5xl space-y-6">
-  <header><p class="text-xs font-medium uppercase tracking-[0.12em] text-text-muted">Managed library</p><h2 class="mt-1 text-2xl font-semibold">Organize files safely</h2><p class="mt-2 text-sm text-text-secondary">Library copies verified canonical files into one consistent hierarchy. Your original files remain untouched.</p></header>
+  <header><p class="ui-label text-text-muted">Managed library</p><h2 class="ui-title mt-1 text-2xl text-text-primary">Organize files safely</h2><p class="mt-2 text-sm text-text-secondary">Library copies verified canonical files into one consistent hierarchy. Your original files remain untouched.</p></header>
   <form class="rounded-xl border border-border bg-surface-1 p-5" onsubmit={(event) => { event.preventDefault(); void saveRoot(); }}>
     <label class="text-sm font-medium" for="managed-root">Managed library folder</label>
     <div class="mt-3 flex flex-wrap gap-2">

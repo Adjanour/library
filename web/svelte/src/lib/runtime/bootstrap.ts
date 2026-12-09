@@ -1,4 +1,5 @@
 import { httpTransport } from './transport';
+import { ApiError, unreachableError } from '$lib/apiError';
 import { configurePerformanceTraceBridge } from '$lib/performanceTrace';
 
 export interface BootstrapResponse {
@@ -17,14 +18,25 @@ let pending: Promise<BootstrapResponse> | null = null;
 export async function bootstrap(force = false): Promise<BootstrapResponse> {
   if (cached && !force) return cached;
   if (pending && !force) return pending;
-  pending = httpTransport.request('/api/bootstrap')
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`Bootstrap failed (${response.status})`);
-      cached = await response.json() as BootstrapResponse;
-      configurePerformanceTraceBridge(cached.capabilities.performance_trace === true);
-      return cached;
-    })
-    .finally(() => { pending = null; });
+  pending = (async () => {
+    let response: Response;
+    try {
+      response = await httpTransport.request('/api/bootstrap');
+    } catch (cause) {
+      throw unreachableError(
+        cause instanceof Error ? cause.message : 'Bootstrap request failed',
+      );
+    }
+    if (!response.ok) {
+      const detail = `Bootstrap failed (${response.status})`;
+      throw response.status >= 502
+        ? unreachableError(detail)
+        : new ApiError('The Library runtime failed to start.', detail, response.status);
+    }
+    cached = await response.json() as BootstrapResponse;
+    configurePerformanceTraceBridge(cached.capabilities.performance_trace === true);
+    return cached;
+  })().finally(() => { pending = null; });
   return pending;
 }
 

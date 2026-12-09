@@ -49,6 +49,7 @@ import {
 } from "./application/organization.ts";
 
 const moduleStartedAt = performance.now();
+let moduleReadyElapsedMs: number | null = null;
 const app = new Hono();
 app.use("/api/*", async (context, next) => {
   const startedAt = performance.now();
@@ -57,7 +58,7 @@ app.use("/api/*", async (context, next) => {
 });
 const databaseStartedAt = performance.now();
 const db = new DB(Deno.env.get("LIBRARY_DB_PATH") || undefined);
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.2.1";
 const application = new Application(db);
 application.recordStage("database", performance.now() - databaseStartedAt);
 application.transition("DatabaseReady");
@@ -72,7 +73,7 @@ const thumbnails = new ThumbnailService(db);
 const grobid = new GrobidService();
 const epubDiagnostics: Array<Record<string, unknown>> = [];
 const performanceDiagnostics: Array<Record<string, unknown>> = [];
-const performanceTraceEnabled = true;
+const performanceTraceEnabled = Deno.env.get("LIBRARY_DIAGNOSTICS") !== "false";
 const performanceSessionPath = join(appCacheRoot(), "library", "performance-session.jsonl");
 application.recordStage("services", performance.now() - servicesStartedAt);
 
@@ -249,11 +250,12 @@ app.put("/api/settings/reading", async (c) => {
   return Response.json(parsed.data);
 });
 
+if (performanceTraceEnabled) {
 app.get("/api/diagnostics/epub", () => Response.json(epubDiagnostics));
 app.get("/api/diagnostics/startup", () =>
   Response.json({
-    module_elapsed_ms: Math.round((performance.now() - moduleStartedAt) * 100) /
-      100,
+    module_elapsed_ms: moduleReadyElapsedMs ??
+      Math.round((performance.now() - moduleStartedAt) * 100) / 100,
     stages: application.stageLog,
   }));
 
@@ -300,6 +302,7 @@ app.post("/api/diagnostics/performance", async (c) => {
   if (performanceDiagnostics.length > 400) performanceDiagnostics.splice(0, 200);
   return c.json({ ok: true }, 201);
 });
+}
 
 app.put("/api/settings", async (c) => {
   const parsed = SettingsSchema.safeParse(await c.req.json().catch(() => null));
@@ -970,6 +973,7 @@ application.transition("HttpReady");
 application.transition("Ready");
 const server = Deno.serve({ port }, app.fetch);
 application.recordStage("module_to_http", performance.now() - moduleStartedAt);
+moduleReadyElapsedMs = Math.round((performance.now() - moduleStartedAt) * 100) / 100;
 application.transition("Running");
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

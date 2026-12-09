@@ -39,6 +39,7 @@
   // Covers and the first-page preview are separate resources with separate fallbacks.
   let coverFailed = $state(false);
   let previewFailed = $state(false);
+  let previewLoaded = $state(false);
   // The fill springs to its value shortly after mount.
   let barsMounted = $state(false);
   let metadataEvidence = $state<MetadataEvidence[]>([]);
@@ -50,7 +51,7 @@
   let grobidConfigured = $state(false);
 
   $effect(() => {
-    if (item) { coverFailed = false; previewFailed = false; barsMounted = false; }
+    if (item) { coverFailed = false; previewFailed = false; previewLoaded = false; barsMounted = false; }
   });
 
   $effect(() => {
@@ -216,11 +217,11 @@
           <h2 class="preview-title wrap-anywhere leading-snug">{item.title}</h2>
           <div class="mt-1 wrap-anywhere text-xs text-text-secondary">{item.authors || 'Unknown author'}{item.year ? ` · ${item.year}` : ''}</div>
           <div class="mt-1.5 flex flex-wrap gap-1">
-            <span class="rounded bg-surface-3 px-1.5 py-0.5 text-[10px] text-text-secondary">{item.type}</span>
-            {#if item.purpose}<span class="rounded px-1.5 py-0.5 text-[10px] {purposeColor(item.purpose)}">{item.purpose}</span>{/if}
-            {#if item.category}<span class="rounded bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent-text">{item.category}</span>{/if}
+            <span class="rounded bg-surface-3 px-1.5 py-0.5 text-xs text-text-secondary">{item.type}</span>
+            {#if item.purpose}<span class="rounded px-1.5 py-0.5 text-xs {purposeColor(item.purpose)}">{item.purpose}</span>{/if}
+            {#if item.category}<span class="bg-surface-3 px-1.5 py-0.5 text-xs text-text-secondary">{item.category}</span>{/if}
             {#each tags.slice(0, 3) as tag}
-              <span class="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] text-text-muted">#{tag}</span>
+              <span class="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text-muted">#{tag}</span>
             {/each}
           </div>
         </div>
@@ -229,7 +230,7 @@
       <div class="preview-actions flex flex-wrap items-start gap-2 border-b border-border px-3 py-2">
         {#if readable}
           <button class="ui-button-primary compact-action" title="Read (r)" onpointerenter={() => warmEpubOnIntent(item)} onfocus={() => warmEpubOnIntent(item)} onclick={() => { warmEpubOnIntent(item); onRead(item); }}>
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z" /><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" /></svg>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z" /><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" /></svg>
             Read
           </button>
         {:else}
@@ -239,19 +240,19 @@
           <summary class="ui-button compact-action cursor-pointer">More actions<span aria-hidden="true" class="more-chevron">⌄</span></summary>
           <div class="mt-1 grid gap-0.5 rounded-lg border border-border bg-surface-1 p-1">
             {#if readable}
-              <button class="secondary-action" title="Open (o)" onclick={() => onOpen(item)}>Open file</button>
+              <button class="secondary-action rounded-sm" title="Open (o)" onclick={() => onOpen(item)}>Open file</button>
             {/if}
             {#if !isQueued}
-              <button class="secondary-action" onclick={addToQueue}>Add to queue</button>
+              <button class="secondary-action rounded-sm" onclick={addToQueue}>Add to queue</button>
             {:else}
               <span class="px-2 py-1 text-xs text-success" role="status">Queued</span>
             {/if}
             {#if ext === 'pdf' || ext === 'epub'}
-              <button class="secondary-action" disabled={indexingContent} onclick={() => indexDocument(contentIndex?.status === 'needs_ocr')}>
+              <button class="secondary-action rounded-sm" disabled={indexingContent} onclick={() => indexDocument(contentIndex?.status === 'needs_ocr')}>
                 {#if indexingContent}Indexing…{:else if contentIndex?.status === 'indexed' || contentIndex?.status === 'truncated'}Re-index text{:else if contentIndex?.status === 'needs_ocr'}Run OCR{:else}Index text{/if}
               </button>
             {/if}
-            <button class="secondary-action text-error" title="Delete (d)" onclick={() => onDelete(item)}>Delete</button>
+            <button class="secondary-action rounded-sm text-error" title="Delete (d)" onclick={() => onDelete(item)}>Delete</button>
           </div>
         </details>
       </div>
@@ -261,9 +262,9 @@
         <!-- Reading state -->
         <section class="border-b border-border p-4">
           <div class="mb-2 flex items-center justify-between">
-            <span class="text-[10px] uppercase tracking-wider text-text-muted">Reading state</span>
+            <span class="text-xs uppercase tracking-wider text-text-muted">Reading state</span>
             {#if progress && progress.status !== 'unread'}
-              <span class="text-[10px] capitalize text-text-secondary">{progress.status}</span>
+              <span class="ui-stamp">{progress.status}</span>
             {/if}
           </div>
           {#if progress && progress.status !== 'unread'}
@@ -274,27 +275,27 @@
               <span class="shrink-0 text-xs text-text-primary">{Math.round(progress.progress_percent)}%</span>
             </div>
             {#if lastSession}
-              <p class="mt-1.5 text-[11px] text-text-muted">Last read {relativeDay(lastSession.started_at)}{sessionSummary(lastSession) ? ` · ${sessionSummary(lastSession)}` : ''}</p>
+              <p class="mt-1.5 text-xs text-text-muted">Last read {relativeDay(lastSession.started_at)}{sessionSummary(lastSession) ? ` · ${sessionSummary(lastSession)}` : ''}</p>
             {/if}
           {:else}
             <div class="progress-track h-1.5 w-full"><div class="progress-fill" style:width="0%"></div></div>
-            <p class="mt-1.5 text-[11px] text-text-muted">Not started — opening the reader begins a session.</p>
+            <p class="mt-1.5 text-xs text-text-muted">Not started — opening the reader begins a session.</p>
           {/if}
 
           <!-- Manual progress lives behind a quiet disclosure -->
           <details class="group mt-2">
-            <summary class="cursor-pointer select-none text-[11px] text-text-secondary hover:text-text-primary">Adjust progress</summary>
+            <summary class="cursor-pointer select-none text-xs text-text-secondary hover:text-text-primary">Adjust progress</summary>
             <div class="mt-2 grid grid-cols-3 gap-2">
               <div>
-                <label for="percent" class="text-[10px] text-text-muted">Percent</label>
+                <label for="percent" class="text-xs text-text-muted">Percent</label>
                 <input id="percent" type="number" min="0" max="100" bind:value={editInput.percent} class="ui-field text-xs" />
               </div>
               <div>
-                <label for="page" class="text-[10px] text-text-muted">Page</label>
+                <label for="page" class="text-xs text-text-muted">Page</label>
                 <input id="page" type="number" min="0" bind:value={editInput.page} class="ui-field text-xs" />
               </div>
               <div>
-                <label for="total" class="text-[10px] text-text-muted">Total</label>
+                <label for="total" class="text-xs text-text-muted">Total</label>
                 <input id="total" type="number" min="0" bind:value={editInput.pages} class="ui-field text-xs" />
               </div>
             </div>
@@ -307,7 +308,7 @@
           {#if sessions.length > 1}
             <div class="mt-3 border-t border-border pt-2">
               {#each sessions.slice(1, 4) as s}
-                <div class="text-[10px] text-text-secondary">
+                <div class="text-xs text-text-secondary">
                   {new Date(s.started_at).toLocaleDateString()} — {Math.round((s.duration_seconds || 0) / 60)}m{#if s.pages_read} · {s.pages_read} pages{/if}
                 </div>
               {/each}
@@ -316,14 +317,14 @@
         </section>
 
         <!-- File facts -->
-        <section class="border-b border-border p-4 text-[10px] text-text-muted">
-          <div class="truncate" title={item.path}>{item.path}</div>
+        <section class="border-b border-border p-4 text-xs text-text-muted">
+          <div class="break-all leading-relaxed" title={item.path}>{item.path}</div>
           <div class="mt-0.5">{formatSize(item.size)} · added {new Date(item.added_at).toLocaleDateString()}</div>
           {#if item.doi || item.isbn || item.arxiv_id}
             <div class="mt-2 flex flex-wrap gap-1">
-              {#if item.doi}<span class="rounded bg-surface-3 px-1.5 py-0.5">DOI {item.doi}</span>{/if}
-              {#if item.isbn}<span class="rounded bg-surface-3 px-1.5 py-0.5">ISBN {item.isbn}</span>{/if}
-              {#if item.arxiv_id}<span class="rounded bg-surface-3 px-1.5 py-0.5">arXiv {item.arxiv_id}</span>{/if}
+              {#if item.doi}<span class="rounded bg-surface-3 px-1.5 py-0.5 max-w-full break-all">DOI {item.doi}</span>{/if}
+              {#if item.isbn}<span class="rounded bg-surface-3 px-1.5 py-0.5 max-w-full break-all">ISBN {item.isbn}</span>{/if}
+              {#if item.arxiv_id}<span class="rounded bg-surface-3 px-1.5 py-0.5 max-w-full break-all">arXiv {item.arxiv_id}</span>{/if}
             </div>
           {/if}
           {#if relatedCopies.length > 0}
@@ -332,23 +333,31 @@
           {#if item.description}
             <p class="mt-2 text-xs leading-relaxed text-text-secondary line-clamp-4">{item.description}</p>
           {/if}
-          <div class="mt-3 border-t border-border pt-2">
-            <div class="flex items-center justify-between gap-2">
-              <span>Online metadata suggestions</span>
-              <div class="flex gap-1">
-                {#if grobidConfigured && ext === 'pdf'}
-                  <button class="ui-button px-2 py-1 text-[10px]" disabled={enriching} onclick={extractGrobid}>{enriching ? 'Extracting…' : 'Extract with GROBID'}</button>
-                {/if}
-                <button class="ui-button px-2 py-1 text-[10px]" disabled={enriching} onclick={findMetadata}>{enriching ? 'Looking up…' : 'Find metadata online'}</button>
-              </div>
+          <div class="mt-3 border-t border-border pt-3">
+            <span class="ui-label text-text-muted">Online metadata suggestions</span>
+            <p class="mt-1.5 text-xs leading-relaxed text-text-secondary">Uses Crossref and Open Library only when you click. A DOI/ISBN is preferred; otherwise the title and author are sent for a match.{#if grobidConfigured && ext === 'pdf'} GROBID sends this PDF to the endpoint configured by you, only when clicked.{/if}</p>
+            <div class="mt-2.5 flex flex-wrap gap-1.5">
+              {#if grobidConfigured && ext === 'pdf'}
+                <button class="ui-button px-3 py-1.5 text-xs whitespace-nowrap" disabled={enriching} onclick={extractGrobid}>{enriching ? 'Extracting…' : 'Extract with GROBID'}</button>
+              {/if}
+              <button class="ui-button-primary px-3 py-1.5 text-xs whitespace-nowrap" disabled={enriching} onclick={findMetadata}>{enriching ? 'Looking up…' : 'Find metadata online'}</button>
             </div>
-            <p class="mt-1 text-[10px] text-text-secondary">Uses Crossref and Open Library only when you click. A DOI/ISBN is preferred; otherwise the title and author are sent for a match.{#if grobidConfigured && ext === 'pdf'} GROBID sends this PDF to the endpoint configured by you, only when clicked.{/if}</p>
             {#if suggestions.length > 0}
-              <div class="mt-2 space-y-1.5">
+              <div class="mt-3 space-y-2">
                 {#each suggestions as suggestion (suggestion.id)}
-                  <div class="rounded border border-border bg-surface-1 p-2 text-[10px]">
-                    <div class="break-words text-text-primary"><span class="text-text-muted">{suggestion.field} · {suggestion.source} · {Math.round(suggestion.confidence * 100)}%</span><br />{suggestion.value}</div>
-                    <div class="mt-1.5 flex gap-1.5"><button class="ui-button px-2 py-0.5 text-[10px]" onclick={() => resolveSuggestion(suggestion, true)}>Apply</button><button class="px-2 py-0.5 text-[10px] text-text-muted hover:text-text-primary" onclick={() => resolveSuggestion(suggestion, false)}>Dismiss</button></div>
+                  <div class="rounded-lg border border-border bg-surface-1 p-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-mono text-xs uppercase tracking-wide text-text-muted">{suggestion.field} · {suggestion.source}</span>
+                      <span class="flex shrink-0 items-center gap-1.5">
+                        <span class="h-1 w-12 overflow-hidden rounded-full bg-surface-3" aria-hidden="true"><span class="block h-full bg-ink" style:width={`${Math.round(suggestion.confidence * 100)}%`}></span></span>
+                        <span class="text-xs tabular-nums text-text-secondary">{Math.round(suggestion.confidence * 100)}%</span>
+                      </span>
+                    </div>
+                    <p class="mt-1.5 text-sm text-text-primary {suggestion.field === 'doi' || suggestion.field === 'isbn' ? 'break-all font-mono text-xs leading-relaxed' : 'break-words'}">{suggestion.value}</p>
+                    <div class="mt-2 flex items-center gap-1.5">
+                      <button class="ui-button-primary px-2.5 py-1 text-xs" onclick={() => resolveSuggestion(suggestion, true)}>Apply</button>
+                      <button class="ui-button px-2.5 py-1 text-xs" onclick={() => resolveSuggestion(suggestion, false)}>Dismiss</button>
+                    </div>
                   </div>
                 {/each}
               </div>
@@ -372,7 +381,7 @@
         <!-- Editable metadata, collapsed by default -->
         <section class="border-b border-border p-4">
           <details>
-            <summary class="cursor-pointer select-none text-[11px] text-text-secondary hover:text-text-primary">Edit metadata</summary>
+            <summary class="cursor-pointer select-none text-xs text-text-secondary hover:text-text-primary">Edit metadata</summary>
             <div class="mt-2">
               <MetadataEditor {item} onSaved={onSaved} />
             </div>
@@ -382,17 +391,31 @@
         <!-- First-page preview -->
         {#if readable && !previewFailed}
           <section class="flex flex-col items-center p-4 pb-6">
-            <img
-              src={previewUrl}
-              alt={`Preview of ${item.title}`}
-              class="max-h-64 max-w-full rounded-md border border-border object-contain shadow-lg"
-              onerror={() => (previewFailed = true)}
-            />
-            <div class="mt-2 text-[10px] text-text-muted">First page · press r to read</div>
+            <div class="relative aspect-[3/4] w-full max-w-60 overflow-hidden rounded-md border border-border bg-surface-2" aria-busy={!previewLoaded}>
+              {#if !previewLoaded}<div class="absolute inset-0 animate-pulse bg-surface-2" aria-hidden="true"></div>{/if}
+              <img
+                src={previewUrl}
+                alt={`Preview of ${item.title}`}
+                class="absolute inset-0 h-full w-full object-contain transition-opacity duration-200"
+                class:opacity-0={!previewLoaded}
+                onload={() => (previewLoaded = true)}
+                onerror={() => (previewFailed = true)}
+              />
+            </div>
+            <div class="mt-2 text-xs text-text-muted">First page · press r to read</div>
           </section>
         {:else if ['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)}
           <section class="flex items-center justify-center p-4 pb-6">
-            <img src={previewUrl} alt={item.title} class="max-w-full rounded-md border border-border" />
+            <div class="relative aspect-[3/4] w-full max-w-60 overflow-hidden rounded-md border border-border bg-surface-2" aria-busy={!previewLoaded}>
+              {#if !previewLoaded}<div class="absolute inset-0 animate-pulse bg-surface-2" aria-hidden="true"></div>{/if}
+              <img
+                src={previewUrl}
+                alt={item.title}
+                class="absolute inset-0 h-full w-full object-contain transition-opacity duration-200"
+                class:opacity-0={!previewLoaded}
+                onload={() => (previewLoaded = true)}
+              />
+            </div>
           </section>
         {/if}
       </div>
@@ -416,14 +439,13 @@
   details[open] .more-chevron { transform: rotate(180deg); }
   .secondary-action {
     padding: 0.25rem 0.5rem;
-    border-radius: 0.25rem;
     text-align: start;
     font-size: 0.75rem;
   }
   .secondary-action:hover { background: var(--surface-3); }
   .secondary-action:disabled { opacity: 0.55; }
   .preview-identity {
-    background: linear-gradient(135deg, var(--surface-tint), var(--surface-0));
+    background: var(--surface-1);
   }
   .preview-title {
     font-family: var(--font-sans);

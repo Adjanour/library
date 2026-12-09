@@ -147,6 +147,9 @@ export function startPerformanceObservers() {
     try {
       new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
+          // Long-animation-frame durations inflate while the tab is hidden
+          // (rAF throttling, laptop sleep) and say nothing about real jank.
+          if (kind === "long-frame" && document.hidden) continue;
           recordPerformanceTrace({ kind, name: type, duration: entry.duration });
         }
       }).observe({ type, buffered: true } as PerformanceObserverInit);

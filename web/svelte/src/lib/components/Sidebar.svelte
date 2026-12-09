@@ -38,29 +38,29 @@
   <!-- Total count -->
   <div class="px-3 py-3 border-b border-border">
     <div class="text-2xl font-bold text-text-primary">{stats?.total_items ?? 0}</div>
-    <div class="text-[10px] text-text-muted uppercase tracking-wider">Items in library</div>
+    <div class="ui-label text-text-muted">Items in library</div>
   </div>
 
   <!-- Types -->
   {#if stats}
     <div class="px-3 py-2">
-      <div class="text-[10px] text-text-muted uppercase tracking-wider mb-1.5">Type</div>
+      <div class="ui-label text-text-muted mb-1.5">Type</div>
       <button
         class="w-full text-left px-2 py-1 rounded text-xs flex items-center justify-between hover:bg-surface-2 transition-colors"
-        class:bg-accent={!activeType} class:text-white={!activeType}
+        class:bg-surface-3={!activeType} class:text-text-primary={!activeType}
         onclick={() => onSelectType('')}
       >
         <span>All</span>
-        <span class="text-[10px] opacity-70">{stats.total_items}</span>
+        <span class="text-xs opacity-70">{stats.total_items}</span>
       </button>
       {#each Object.entries(stats.by_type).sort((a, b) => b[1] - a[1]) as [type, count]}
         <button
           class="w-full text-left px-2 py-1 rounded text-xs flex items-center justify-between hover:bg-surface-2 transition-colors"
-          class:bg-accent={activeType === type} class:text-white={activeType === type}
+          class:bg-surface-3={activeType === type} class:text-text-primary={activeType === type}
           onclick={() => onSelectType(type)}
         >
           <span>{typeLabels[type] ?? type}</span>
-          <span class="text-[10px] opacity-70">{count}</span>
+          <span class="text-xs opacity-70">{count}</span>
         </button>
       {/each}
     </div>
@@ -69,10 +69,10 @@
   <!-- Purposes -->
   {#if purposes.length > 0}
     <div class="px-3 py-2 border-t border-border">
-      <div class="text-[10px] text-text-muted uppercase tracking-wider mb-1.5">Purpose</div>
+      <div class="ui-label text-text-muted mb-1.5">Purpose</div>
       <button
         class="w-full text-left px-2 py-1 rounded text-xs flex items-center justify-between hover:bg-surface-2 transition-colors"
-        class:bg-accent={!activePurpose} class:text-white={!activePurpose}
+        class:bg-surface-3={!activePurpose} class:text-text-primary={!activePurpose}
         onclick={() => onSelectPurpose('')}
       >
         <span>All</span>
@@ -80,11 +80,11 @@
       {#each purposes as p}
         <button
           class="w-full text-left px-2 py-1 rounded text-xs flex items-center justify-between hover:bg-surface-2 transition-colors"
-          class:bg-accent={activePurpose === p.name} class:text-white={activePurpose === p.name}
+          class:bg-surface-3={activePurpose === p.name} class:text-text-primary={activePurpose === p.name}
           onclick={() => onSelectPurpose(p.name)}
         >
           <span class="truncate">{p.name}</span>
-          <span class="text-[10px] opacity-70 shrink-0 ml-1">{p.count}</span>
+          <span class="text-xs opacity-70 shrink-0 ml-1">{p.count}</span>
         </button>
       {/each}
     </div>
@@ -93,15 +93,15 @@
   <!-- Categories -->
   {#if categories.length > 0}
     <div class="px-3 py-2 border-t border-border">
-      <div class="text-[10px] text-text-muted uppercase tracking-wider mb-1.5">Category</div>
+      <div class="ui-label text-text-muted mb-1.5">Category</div>
       {#each categories as cat}
         <button
           class="w-full text-left px-2 py-1 rounded text-xs flex items-center justify-between hover:bg-surface-2 transition-colors"
-          class:bg-accent={activeCategory === cat.name} class:text-white={activeCategory === cat.name}
+          class:bg-surface-3={activeCategory === cat.name} class:text-text-primary={activeCategory === cat.name}
           onclick={() => onSelectCategory(activeCategory === cat.name ? '' : cat.name)}
         >
           <span class="truncate">{cat.name}</span>
-          <span class="text-[10px] opacity-70 shrink-0 ml-1">{cat.count}</span>
+          <span class="text-xs opacity-70 shrink-0 ml-1">{cat.count}</span>
         </button>
       {/each}
     </div>
@@ -110,12 +110,12 @@
   <!-- Tags -->
   {#if tags.length > 0}
     <div class="px-3 py-2 border-t border-border">
-      <div class="text-[10px] text-text-muted uppercase tracking-wider mb-1.5">Tags</div>
+      <div class="ui-label text-text-muted mb-1.5">Tags</div>
       <div class="flex flex-wrap gap-1">
         {#each tags.slice(0, 30) as tag}
           <button
-            class="text-[10px] px-1.5 py-0.5 rounded transition-colors"
-            class:bg-accent={activeTag === tag.name} class:text-white={activeTag === tag.name}
+            class="text-xs px-1.5 py-0.5 rounded transition-colors"
+            class:bg-surface-3={activeTag === tag.name} class:text-text-primary={activeTag === tag.name}
             class:bg-surface-2={activeTag !== tag.name} class:hover:bg-surface-3={activeTag !== tag.name}
             onclick={() => onSelectTag(activeTag === tag.name ? '' : tag.name)}
           >

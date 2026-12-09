@@ -14,6 +14,9 @@ importers:
       '@fontsource/ibm-plex-serif':
         specifier: ^5.3.0
         version: 5.3.0
+      '@fontsource/inter':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@intity/epub-js':
         specifier: ^0.3.98
         version: 0.3.98
@@ -132,6 +135,9 @@ packages:
 
   '@fontsource/ibm-plex-serif@5.3.0':
     resolution: {integrity: sha512-zwPfHB7EJbS5B8qnitPigJYzNdnt6PUeaoOA1gAAt//1pjpTVZN5sOU14NIAZ+C1xypL6GWsUG2VMYJW9bhJqQ==}
+
+  '@fontsource/inter@5.3.1':
+    resolution: {integrity: sha512-RaUCOltVCcHt10SO6RK5+93r+TfQkvgqZNetztdxEfEwb/+nLNGrDryDKg3giaDv5w5b9jL3WGFh4PIBUHhRHw==}
 
   '@intity/epub-js@0.3.98':
     resolution: {integrity: sha512-ljDtKgJZqi736oIXEqF40vsirGSRhEIbjcf830W97Wt2asDoObzKqhMMiF3BLKQ6+BE0QDOdjbk5E0wWsCobVA==}
@@ -1246,6 +1252,8 @@ snapshots:
   '@fontsource/ibm-plex-sans@5.3.0': {}
 
   '@fontsource/ibm-plex-serif@5.3.0': {}
+
+  '@fontsource/inter@5.3.1': {}
 
   '@intity/epub-js@0.3.98':
     dependencies:

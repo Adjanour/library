@@ -256,7 +256,7 @@
     const FONT_FAMILIES: Record<string, string> = {
         default: "'IBM Plex Serif', Georgia, 'Times New Roman', serif",
         serif: "'IBM Plex Serif', Georgia, 'Times New Roman', serif",
-        sans: "'IBM Plex Sans', Inter, ui-sans-serif, system-ui, sans-serif",
+        sans: "Inter, ui-sans-serif, system-ui, sans-serif",
         mono: "'JetBrains Mono', 'Courier New', monospace",
     };
     const THEMES: Record<string, { bg: string; fg: string }> = {
@@ -855,12 +855,12 @@
     <!-- Reader header -->
     <div class="reader-controls flex flex-wrap items-center gap-1 px-2 py-2 border-b border-border bg-surface-1 shrink-0 sm:gap-2 sm:px-4">
         <button class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0" title="Close (Esc)" aria-label="Close reader" onclick={onClose}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"
                 ><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
         </button>
         <div class="min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:basis-auto">
             <div class="text-sm font-medium truncate">{item.title}</div>
-            {#if ready}<div class="text-[10px] text-text-muted truncate">{currentChapter || `${currentPercent}% read`}</div>{/if}
+            {#if ready}<div class="text-xs text-text-muted truncate">{currentChapter || `${currentPercent}% read`}</div>{/if}
         </div>
         {#if ready && atEnd}
             <button class="ui-button-primary px-3 py-1 text-xs" disabled={finishing} onclick={finishReading}>Finish reading</button>
@@ -878,10 +878,10 @@
             disabled={!ready}
             onclick={() => togglePanel("contents")}
         >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="20" y2="18" /></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="20" y2="18" /></svg>
         </button>
-        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:bg-surface-3={showPanel === "search"} title="Find in book" aria-label="Find in book" aria-expanded={showPanel === "search"} disabled={!ready} onclick={() => togglePanel("search")}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg></button>
-        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:bg-surface-3={showPanel === "highlights"} title="Highlights" aria-label="Highlights" aria-expanded={showPanel === "highlights"} disabled={!ready} onclick={() => togglePanel("highlights")}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11 6-6 4 4-6 6"/><path d="m5 19 4-4"/><path d="M4 21h16"/></svg></button>
+        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:bg-surface-3={showPanel === "search"} title="Find in book" aria-label="Find in book" aria-expanded={showPanel === "search"} disabled={!ready} onclick={() => togglePanel("search")}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg></button>
+        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:bg-surface-3={showPanel === "highlights"} title="Highlights" aria-label="Highlights" aria-expanded={showPanel === "highlights"} disabled={!ready} onclick={() => togglePanel("highlights")}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m9 11 6-6 4 4-6 6"/><path d="m5 19 4-4"/><path d="M4 21h16"/></svg></button>
         <button
             class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0"
             class:bg-surface-3={showPanel === "bookmarks" || isBookmarked()}
@@ -891,7 +891,7 @@
             disabled={!ready || !currentCfi}
             onclick={toggleBookmark}
         >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill={isBookmarked() ? "currentColor" : "none"} stroke="currentColor" stroke-width="2"><path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-3-6 3V4z" /></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill={isBookmarked() ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.5"><path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-3-6 3V4z" /></svg>
         </button>
         <button class="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-3" aria-label="Show EPUB bookmarks" aria-expanded={showPanel === "bookmarks"} disabled={!ready} onclick={() => togglePanel("bookmarks")}>Saved {bookmarks.length}</button>
         <button
@@ -901,7 +901,7 @@
             aria-label="Toggle focus mode"
             onclick={toggleFocusMode}
         >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" /></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" /></svg>
         </button>
         {/if}
 
@@ -917,7 +917,7 @@
             disabled={!ready}
             onclick={() => { showPanel = null; showSettings = !showSettings; }}
         >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"
                 ><circle cx="12" cy="12" r="3" /><path
                     d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" /></svg>
         </button>
@@ -926,20 +926,20 @@
 
         {#if !isPdf}
         <button class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0 disabled:opacity-30" title="Previous (←)" aria-label="Previous page" disabled={!ready || navigating} onclick={prev}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"
                 ><polyline points="15 18 9 12 15 6" /></svg>
         </button>
         <button class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0 disabled:opacity-30" title="Next (→)" aria-label="Next page" disabled={!ready || navigating} onclick={next}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"
                 ><polyline points="9 18 15 12 9 6" /></svg>
         </button>
         {/if}
     </div>
 
     {#if idle}
-        <div class="flex items-center justify-center gap-3 px-4 py-1.5 border-b border-border bg-accent/10 text-xs text-text-secondary shrink-0" role="status">
+        <div class="flex items-center justify-center gap-3 px-4 py-1.5 border-b border-border bg-surface-2 text-xs text-text-secondary shrink-0" role="status">
             <span>Reading paused after inactivity.</span>
-            <button class="rounded bg-accent px-2 py-0.5 text-white hover:bg-accent/90" onclick={() => resumeActivity?.()}>Resume</button>
+            <button class="bg-ink text-on-ink px-2 py-0.5 text-xs font-medium" onclick={() => resumeActivity?.()}>Resume</button>
         </div>
     {/if}
 
@@ -948,19 +948,19 @@
         <div class="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 border-b border-border bg-surface-1 shrink-0 text-xs">
             <!-- Font size -->
             <div class="flex items-center gap-1.5">
-                <span class="text-text-muted text-[10px] uppercase tracking-wider">Font</span>
+                <span class="ui-label text-text-muted">Font</span>
                 <button class="w-6 h-6 flex items-center justify-center rounded bg-surface-2 hover:bg-surface-3 transition-colors disabled:opacity-30"
-                    onclick={() => changeFontSize(-1)} disabled={settings.fontSize === FONT_SIZES[0]} title="Smaller font">A<span class="text-[8px]">−</span></button>
+                    onclick={() => changeFontSize(-1)} disabled={settings.fontSize === FONT_SIZES[0]} title="Smaller font">A<span class="text-xs">−</span></button>
                 <span class="w-10 text-center text-text-secondary tabular-nums">{settings.fontSize}%</span>
                 <button class="w-6 h-6 flex items-center justify-center rounded bg-surface-2 hover:bg-surface-3 transition-colors disabled:opacity-30"
-                    onclick={() => changeFontSize(1)} disabled={settings.fontSize === FONT_SIZES[FONT_SIZES.length - 1]} title="Larger font">A<span class="text-[10px]">+</span></button>
+                    onclick={() => changeFontSize(1)} disabled={settings.fontSize === FONT_SIZES[FONT_SIZES.length - 1]} title="Larger font">A<span class="text-xs">+</span></button>
             </div>
 
             <div class="w-px h-5 bg-border shrink-0"></div>
 
             <!-- Font family -->
             <div class="flex items-center gap-1.5">
-                <span class="text-text-muted text-[10px] uppercase tracking-wider">Face</span>
+                <span class="ui-label text-text-muted">Face</span>
                 <select aria-label="Font family" class="bg-surface-2 border border-border rounded px-2 py-1 text-xs text-text-primary outline-none cursor-pointer hover:bg-surface-3 transition-colors"
                     value={settings.fontFamily} onchange={(e) => changeFontFamily(e.currentTarget.value)}>
                     <option value="default">Default</option>
@@ -974,7 +974,7 @@
 
             <!-- Reading rhythm -->
             <div class="flex items-center gap-1.5">
-                <span class="text-text-muted text-[10px] uppercase tracking-wider">Line</span>
+                <span class="ui-label text-text-muted">Line</span>
                 <button class="w-6 h-6 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" onclick={() => changeLineHeight(-1)} disabled={settings.lineHeight === LINE_HEIGHTS[0]} title="Tighter line spacing">−</button>
                 <span class="w-8 text-center text-text-secondary tabular-nums">{settings.lineHeight}</span>
                 <button class="w-6 h-6 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" onclick={() => changeLineHeight(1)} disabled={settings.lineHeight === LINE_HEIGHTS[LINE_HEIGHTS.length - 1]} title="Looser line spacing">+</button>
@@ -983,7 +983,7 @@
             <div class="w-px h-5 bg-border shrink-0"></div>
 
             <div class="flex items-center gap-1.5">
-                <span class="text-text-muted text-[10px] uppercase tracking-wider">Width</span>
+                <span class="ui-label text-text-muted">Width</span>
                 <button class="w-6 h-6 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" onclick={() => changeContentWidth(-1)} disabled={settings.contentWidth === CONTENT_WIDTHS[0]} title="Narrower text column">−</button>
                 <span class="w-10 text-center text-text-secondary tabular-nums">{settings.contentWidth}</span>
                 <button class="w-6 h-6 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" onclick={() => changeContentWidth(1)} disabled={settings.contentWidth === CONTENT_WIDTHS[CONTENT_WIDTHS.length - 1]} title="Wider text column">+</button>
@@ -993,7 +993,7 @@
 
             <!-- Theme -->
             <div class="flex items-center gap-1.5">
-                <span class="text-text-muted text-[10px] uppercase tracking-wider">Theme</span>
+                <span class="ui-label text-text-muted">Theme</span>
                 <div class="flex gap-1">
                     {#each Object.entries(THEMES) as [name, t]}
                         <button class="w-6 h-6 rounded border-2 transition-transform hover:scale-110"
@@ -1008,13 +1008,13 @@
 
             <!-- Layout: single / double page -->
             <div class="flex items-center gap-1.5">
-                <span class="text-text-muted text-[10px] uppercase tracking-wider">Pages</span>
+                <span class="ui-label text-text-muted">Pages</span>
                 <div class="flex bg-surface-2 rounded border border-border overflow-hidden">
                     <button class="px-2 py-1 transition-colors"
-                        class:bg-accent={settings.spread === "none"} class:text-white={settings.spread === "none"} class:text-text-secondary={settings.spread !== "none"}
+                        class:bg-surface-3={settings.spread === "none"} class:text-text-primary={settings.spread === "none"} class:text-text-secondary={settings.spread !== "none"}
                         onclick={() => { if (settings.spread !== "none") toggleSpread(); }} title="Single page" aria-pressed={settings.spread === "none"} disabled={navigating || settings.flow === "scrolled"}>1</button>
                     <button class="px-2 py-1 transition-colors"
-                        class:bg-accent={settings.spread === "both"} class:text-white={settings.spread === "both"} class:text-text-secondary={settings.spread !== "both"}
+                        class:bg-surface-3={settings.spread === "both"} class:text-text-primary={settings.spread === "both"} class:text-text-secondary={settings.spread !== "both"}
                         onclick={() => { if (settings.spread !== "both") toggleSpread(); }} title="Two pages" aria-pressed={settings.spread === "both"} disabled={navigating || settings.flow === "scrolled"}>2</button>
                 </div>
             </div>
@@ -1023,13 +1023,13 @@
 
             <!-- Flow: paginated / scrolled -->
             <div class="flex items-center gap-1.5">
-                <span class="text-text-muted text-[10px] uppercase tracking-wider">Scroll</span>
+                <span class="ui-label text-text-muted">Scroll</span>
                 <div class="flex bg-surface-2 rounded border border-border overflow-hidden">
                     <button class="px-2 py-1 transition-colors"
-                        class:bg-accent={settings.flow === "paginated"} class:text-white={settings.flow === "paginated"} class:text-text-secondary={settings.flow !== "paginated"}
+                        class:bg-surface-3={settings.flow === "paginated"} class:text-text-primary={settings.flow === "paginated"} class:text-text-secondary={settings.flow !== "paginated"}
                         onclick={() => { if (settings.flow !== "paginated") toggleFlow(); }} title="Paginated" aria-pressed={settings.flow === "paginated"} disabled={navigating}>Pages</button>
                     <button class="px-2 py-1 transition-colors"
-                        class:bg-accent={settings.flow === "scrolled"} class:text-white={settings.flow === "scrolled"} class:text-text-secondary={settings.flow !== "scrolled"}
+                        class:bg-surface-3={settings.flow === "scrolled"} class:text-text-primary={settings.flow === "scrolled"} class:text-text-secondary={settings.flow !== "scrolled"}
                         onclick={() => { if (settings.flow !== "scrolled") toggleFlow(); }} title="Continuous scroll" aria-pressed={settings.flow === "scrolled"} disabled={navigating}>Scroll</button>
                 </div>
             </div>
@@ -1039,7 +1039,7 @@
     <!-- Progress bar -->
     {#if ready}
         <div class="h-0.5 bg-surface-2 shrink-0">
-            <div class="h-full bg-accent transition-all" style="width: {currentPercent}%"></div>
+            <div class="h-full bg-ink transition-all" style="width: {currentPercent}%"></div>
         </div>
     {/if}
     {/if}
@@ -1060,10 +1060,10 @@
             <div class="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
                 <div>
                     <div class="text-sm font-medium">{panelTitle}</div>
-                    <div class="text-[10px] text-text-muted">{showPanel === "contents" ? `${contents.length} sections` : showPanel === "bookmarks" ? `${bookmarks.length} saved` : showPanel === "highlights" ? `${annotations.length} saved` : "Search all chapters"}</div>
+                    <div class="text-xs text-text-muted">{showPanel === "contents" ? `${contents.length} sections` : showPanel === "bookmarks" ? `${bookmarks.length} saved` : showPanel === "highlights" ? `${annotations.length} saved` : "Search all chapters"}</div>
                 </div>
                 <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" bind:this={panelCloseButton} onclick={closePanel}>
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
                 </button>
             </div>
             <div class="overflow-y-auto p-2">
@@ -1101,10 +1101,10 @@
                         <div class="flex items-center gap-1 rounded hover:bg-surface-3 group">
                             <button class="flex-1 min-w-0 text-left px-3 py-2 text-xs text-text-secondary hover:text-text-primary truncate" onclick={() => displayLocation(bookmark.cfi)}>
                                 <div class="truncate">{bookmark.label}</div>
-                                <div class="text-[10px] text-text-muted">{bookmark.percent}%</div>
+                                <div class="text-xs text-text-muted">{bookmark.percent}%</div>
                             </button>
                             <button class="p-2 text-text-muted hover:text-error opacity-0 group-hover:opacity-100" title="Remove bookmark" aria-label="Remove bookmark" onclick={() => removeBookmark(bookmark.cfi)}>
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
                             </button>
                         </div>
                     {/each}
@@ -1129,7 +1129,12 @@
                 </button>
             </div>
         {:else if loading}
-            <div class="absolute inset-0 flex flex-col gap-1 items-center justify-center text-text-muted text-sm pointer-events-none"><div>Loading EPUB…</div><div class="text-xs opacity-70">{loadingStage}</div></div>
+            <div class="absolute inset-0 flex items-center justify-center pointer-events-none px-6" aria-busy="true">
+                <div class="w-full max-w-md">
+                    <div class="mx-auto aspect-[3/4] max-h-[54vh] w-auto animate-pulse rounded-md bg-surface-2"></div>
+                    <p class="mt-4 text-center text-xs text-text-muted" role="status">{loadingStage}</p>
+                </div>
+            </div>
         {/if}
             <div bind:this={viewer} class="w-full h-full mx-auto"
                 style:max-width={`${settings.contentWidth * (settings.flow === "paginated" && settings.spread === "both" ? 2 : 1)}px`}></div>

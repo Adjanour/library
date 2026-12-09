@@ -14,18 +14,11 @@ export function typeIcon(type: string): string {
   }
 }
 
-export function purposeColor(purpose: string): string {
-  switch (purpose) {
-    case 'learning': return 'text-blue-400 bg-blue-500/10';
-    case 'reference': return 'text-purple-400 bg-purple-500/10';
-    case 'research': return 'text-cyan-400 bg-cyan-500/10';
-    case 'interview-prep': return 'text-orange-400 bg-orange-500/10';
-    case 'practice': return 'text-green-400 bg-green-500/10';
-    case 'self-improvement': return 'text-pink-400 bg-pink-500/10';
-    case 'academic': return 'text-amber-400 bg-amber-500/10';
-    case 'reading': return 'text-accent bg-accent/10';
-    default: return 'text-text-secondary bg-surface-3';
-  }
+// Purpose is carried by the text label, never by colour alone. The
+// OpenCode grey scale has no categorical hues, so every purpose wears
+// the same step-4 chip; the parameter is kept for call-site clarity.
+export function purposeColor(_purpose: string): string {
+  return 'text-text-secondary bg-surface-3';
 }
 
 export function formatSize(bytes: number): string {
@@ -38,7 +31,7 @@ export function formatSize(bytes: number): string {
 export function highlight(text: string, query: string): string {
   if (!query || !text) return text;
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return text.replace(new RegExp(`(${escaped})`, 'gi'), '<mark class="bg-accent/30 text-text-primary rounded px-0.5">$1</mark>');
+  return text.replace(new RegExp(`(${escaped})`, 'gi'), '<mark class="bg-accent/30 text-text-primary px-0.5">$1</mark>');
 }
 
 export const PURPOSES = [

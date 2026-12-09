@@ -1985,13 +1985,24 @@ export class DB {
     try {
       const rows = this.conn.prepare(`
         SELECT c.id, c.name, c.description, c.created_at, c.updated_at,
-               COUNT(ci.item_id) AS item_count
+               COUNT(ci.item_id) AS item_count,
+               (SELECT GROUP_CONCAT(item_id) FROM (
+                 SELECT ci2.item_id FROM collection_items ci2
+                 WHERE ci2.collection_id = c.id
+                 ORDER BY ci2.position ASC, ci2.added_at DESC, ci2.item_id DESC
+                 LIMIT 4
+               )) AS preview_ids
         FROM collections c
         LEFT JOIN collection_items ci ON ci.collection_id = c.id
         GROUP BY c.id
         ORDER BY c.name COLLATE NOCASE
-      `).all() as unknown as Collection[];
-      return Ok(rows);
+      `).all() as unknown as Array<Collection & { preview_ids?: string | null }>;
+      return Ok(rows.map(({ preview_ids, ...rest }) => ({
+        ...rest,
+        preview_item_ids: preview_ids
+          ? preview_ids.split(",").map(Number).filter((n) => Number.isFinite(n))
+          : [],
+      })));
     } catch (e) {
       return Err(DatabaseError("list collections", e));
     }

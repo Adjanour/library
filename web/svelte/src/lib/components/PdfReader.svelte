@@ -485,7 +485,7 @@
             disabled={loading || !!error || currentPage <= 1}
             onclick={prevPage}
         >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6" /></svg>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="15 18 9 12 15 6" /></svg>
         </button>
         <div class="flex items-center gap-1 shrink-0">
             <input
@@ -511,7 +511,7 @@
             disabled={loading || !!error || (totalPages > 0 && currentPage >= totalPages)}
             onclick={nextPage}
         >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6" /></svg>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="9 18 15 12 9 6" /></svg>
         </button>
 
 
@@ -535,10 +535,10 @@
             disabled={loading || !!error}
             onclick={() => togglePanel("contents")}
         >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="20" y2="18" /></svg>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="20" y2="18" /></svg>
         </button>
         <button class="p-1.5 rounded hover:bg-surface-3 transition-colors" class:text-accent={bookmarked()} title={bookmarked() ? "Remove bookmark" : "Add bookmark"} aria-label={bookmarked() ? "Remove bookmark" : "Add bookmark"} disabled={loading || !!error} onclick={() => void toggleBookmark()}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill={bookmarked() ? "currentColor" : "none"} stroke="currentColor" stroke-width="2"><path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-3-6 3V4z" /></svg>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill={bookmarked() ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.5"><path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-3-6 3V4z" /></svg>
         </button>
         <button class="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-3" aria-expanded={panel === "bookmarks"} disabled={loading || !!error} title="Show bookmarks" aria-label="Show PDF bookmarks" onclick={() => togglePanel("bookmarks")}>Saved {bookmarks.length}</button>
         <button
@@ -550,7 +550,7 @@
             aria-label="Search in PDF"
             onclick={toggleSearch}
         >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.5" y2="16.5" /></svg>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.5" y2="16.5" /></svg>
         </button>
     </div>
     {#if showSearch}
@@ -586,10 +586,10 @@
                 <div class="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
                     <div>
                         <div class="text-sm font-medium">{panelTitle}</div>
-                        <div class="text-[10px] text-text-muted">{panel === 'bookmarks' ? `${bookmarks.length} saved` : `${outline.length} sections`}</div>
+                        <div class="text-xs text-text-muted">{panel === 'bookmarks' ? `${bookmarks.length} saved` : `${outline.length} sections`}</div>
                     </div>
                     <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" bind:this={panelCloseButton} onclick={closePanel}>
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
                     </button>
                 </div>
                 <div class="overflow-y-auto p-2">
@@ -599,7 +599,7 @@
                         <div class="p-4 text-xs text-text-muted">This document does not provide a table of contents.</div>
                     {:else if panel === 'bookmarks'}
                         {#each bookmarks as bookmark}
-                            <div class="group flex items-center gap-1 rounded hover:bg-surface-3"><button class="min-w-0 flex-1 px-3 py-2 text-left text-xs text-text-secondary hover:text-text-primary" onclick={() => openBookmark(bookmark.location)}><div>{bookmark.label}</div><div class="mt-0.5 text-[10px] text-text-muted">{bookmark.percent}%</div></button><button class="p-2 text-text-muted hover:text-error" title="Remove bookmark" aria-label={`Remove ${bookmark.label}`} onclick={() => void removeBookmark(bookmark.location)}>×</button></div>
+                            <div class="group flex items-center gap-1 rounded hover:bg-surface-3"><button class="min-w-0 flex-1 px-3 py-2 text-left text-xs text-text-secondary hover:text-text-primary" onclick={() => openBookmark(bookmark.location)}><div>{bookmark.label}</div><div class="mt-0.5 text-xs text-text-muted">{bookmark.percent}%</div></button><button class="p-2 text-text-muted hover:text-error" title="Remove bookmark" aria-label={`Remove ${bookmark.label}`} onclick={() => void removeBookmark(bookmark.location)}>×</button></div>
                         {/each}
                     {:else}
                         <nav aria-label="Document sections">

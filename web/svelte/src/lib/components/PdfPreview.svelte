@@ -68,13 +68,13 @@
     {#if state === "loading"}
         <div class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-text-muted">
             <div class="w-5 h-5 border-2 border-accent/30 border-t-accent rounded-full animate-spin"></div>
-            <span class="text-[10px] uppercase tracking-wider">Loading first page</span>
+            <span class="text-xs uppercase tracking-wider">Loading first page</span>
         </div>
     {:else if state === "error"}
         <div class="text-center text-text-muted px-6">
             <div class="text-sm text-text-secondary">Preview unavailable</div>
-            <div class="text-[10px] mt-1">Press Read to open the full document.</div>
+            <div class="text-xs mt-1">Press Read to open the full document.</div>
         </div>
     {/if}
-    <canvas bind:this={canvas} class:opacity-0={state !== "ready"} class="max-w-full max-h-full object-contain shadow-xl transition-opacity duration-200" aria-label={`First page preview of ${item.title}`}></canvas>
+    <canvas bind:this={canvas} class:opacity-0={state !== "ready"} class="max-w-full max-h-full object-contain shadow-sm transition-opacity duration-200" aria-label={`First page preview of ${item.title}`}></canvas>
 </div>

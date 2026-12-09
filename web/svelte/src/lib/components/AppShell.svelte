@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { fade, fly } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
@@ -43,15 +44,18 @@ import { reducedMotion } from '$lib/motion';
     { id: 'quit', label: 'Quit Library', hint: 'Close and save all state', run: quitApp }
   ]);
   function handleKeydown(event: KeyboardEvent) {
-    const target = event.target as HTMLElement | null;
-    if (target?.matches('input, textarea, select, [contenteditable="true"]')) return;
     const modifier = event.metaKey || event.ctrlKey;
+    // Sidebar toggle is window chrome, not text editing: it works even
+    // while a field is focused, and `code` covers layouts/CEF builds
+    // where the key value for the backslash key differs.
+    if (modifier && (event.key === '\\' || event.code === 'Backslash')) { event.preventDefault(); toggleSidebar(); return; }
+    const target = event.target as HTMLElement | null;
+    if (target?.matches?.('input, textarea, select, [contenteditable="true"]')) return;
     if (modifier && event.key.toLowerCase() === 'k') { event.preventDefault(); showPalette = true; }
     else if (modifier && event.key.toLowerCase() === 'j') { event.preventDefault(); navigate('/continue'); }
     else if (modifier && event.key.toLowerCase() === 'q') { event.preventDefault(); navigate('/queue'); }
     else if (modifier && event.key === ',') { event.preventDefault(); navigate('/settings'); }
     else if (modifier && event.key === '/') { event.preventDefault(); navigate('/shortcuts'); }
-    else if (modifier && event.key === '\\') { event.preventDefault(); toggleSidebar(); }
     else if (event.key === 'Escape' && showPalette) showPalette = false;
   }
   function toggleTheme() {
@@ -93,10 +97,19 @@ import { reducedMotion } from '$lib/motion';
       theme = event.matches ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', theme);
     };
+    const syncThemeFromSetting = () => {
+      const saved = localStorage.getItem('library-theme');
+      theme = saved === 'dark' || saved === 'light'
+        ? saved
+        : (media.matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+    };
     media.addEventListener('change', syncSystemTheme);
+    window.addEventListener('library-theme-change', syncThemeFromSetting);
     window.addEventListener('keydown', handleKeydown);
     return () => {
       media.removeEventListener('change', syncSystemTheme);
+      window.removeEventListener('library-theme-change', syncThemeFromSetting);
       window.removeEventListener('keydown', handleKeydown);
     };
   });
@@ -124,10 +137,10 @@ import { reducedMotion } from '$lib/motion';
       {#key page.url.pathname}
         <div
           class="flex h-full min-h-0 flex-col [grid-area:1/1]"
-          in:fly={{ y: 12, duration: reducedMotion() ? 0 : 260 }}
+          in:fly={{ y: 12, duration: reducedMotion() ? 0 : 260, easing: cubicOut }}
           out:fade={{ duration: reducedMotion() ? 0 : 120 }}
         >
-          <SurfaceHeader {title} {isCatalog} {theme} {sidebarCollapsed} {scanning} onToggleTheme={toggleTheme} onToggleSidebar={toggleSidebar} onScan={scanLibrary} onQuit={quitApp} />
+          <SurfaceHeader {title} {isCatalog} {theme} {sidebarCollapsed} {scanning} onToggleTheme={toggleTheme} onToggleSidebar={toggleSidebar} onScan={scanLibrary} onQuit={quitApp} onOpenPalette={() => (showPalette = true)} modLabel={isMac ? '⌘' : 'Ctrl'} />
           {#if isCatalog}
             <!-- The catalog lays itself out: filters stay put, only the list scrolls. -->
             <div class="min-h-0 flex-1 overflow-hidden">{@render children()}</div>

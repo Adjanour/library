@@ -1,6 +1,7 @@
 import type { ReaderPreferences } from '$lib/readerPreferences';
 import { httpTransport } from '$lib/runtime/transport';
 import { bootstrap as loadBootstrap, type BootstrapResponse } from '$lib/runtime/bootstrap';
+import { ApiError, httpStatusError, unreachableError } from '$lib/apiError';
 
 const API = '';
 
@@ -148,6 +149,7 @@ export interface Collection {
   created_at: string;
   updated_at: string;
   item_count: number;
+  preview_item_ids?: number[];
 }
 
 export interface ReadingProgress {
@@ -211,51 +213,55 @@ export interface ReadingDashboard {
   week_reading_minutes: number;
 }
 
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  try {
+    if (path !== '/api/bootstrap') await loadBootstrap();
+    return await httpTransport.request(API + path, init);
+  } catch (cause) {
+    if (cause instanceof ApiError) throw cause;
+    throw unreachableError(cause instanceof Error ? cause.message : 'Network request failed');
+  }
+}
+
+async function checked(res: Response): Promise<Response> {
+  if (!res.ok) throw httpStatusError(res.status, res.statusText);
+  return res;
+}
+
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  if (path !== '/api/bootstrap') await loadBootstrap();
-  const res = await httpTransport.request(API + path, { signal });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json();
+  return (await checked(await send(path, { signal }))).json();
 }
 
 async function post<T>(path: string, body?: unknown): Promise<T> {
-  if (path !== '/api/bootstrap') await loadBootstrap();
-  const res = await httpTransport.request(API + path, {
+  const res = await send(path, {
     method: 'POST',
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json();
+  return (await checked(res)).json();
 }
 
 async function del<T>(path: string): Promise<T> {
-  if (path !== '/api/bootstrap') await loadBootstrap();
-  const res = await httpTransport.request(API + path, { method: 'DELETE' });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json();
+  const res = await send(path, { method: 'DELETE' });
+  return (await checked(res)).json();
 }
 
 async function put<T>(path: string, body: unknown): Promise<T> {
-  if (path !== '/api/bootstrap') await loadBootstrap();
-  const res = await httpTransport.request(API + path, {
+  const res = await send(path, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json();
+  return (await checked(res)).json();
 }
 
 async function patch<T>(path: string, body: unknown): Promise<T> {
-  if (path !== '/api/bootstrap') await loadBootstrap();
-  const res = await httpTransport.request(API + path, {
+  const res = await send(path, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json();
+  return (await checked(res)).json();
 }
 
 export const api = {

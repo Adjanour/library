@@ -118,6 +118,7 @@ export interface Collection {
   created_at: string;
   updated_at: string;
   item_count: number;
+  preview_item_ids: number[];
 }
 
 export interface SearchResult {

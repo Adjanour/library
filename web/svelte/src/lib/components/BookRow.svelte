@@ -31,8 +31,8 @@
     <div class="text-xs text-text-muted truncate">{item.authors || 'Unknown'} {item.year ? `(${item.year})` : ''}</div>
   </div>
   {#if item.category}
-    <span class="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent shrink-0">{item.category}</span>
+    <span class="text-xs px-1.5 py-0.5 bg-surface-3 text-text-secondary shrink-0">{item.category}</span>
   {/if}
-  <span class="text-[10px] px-1.5 py-0.5 rounded bg-surface-3 text-text-secondary shrink-0">{item.type}</span>
+  <span class="text-xs px-1.5 py-0.5 rounded bg-surface-3 text-text-secondary shrink-0">{item.type}</span>
   </button>
 </div>

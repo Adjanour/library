@@ -204,17 +204,24 @@
 
 {#snippet collectionCard(entry: Collection)}
   <article
-    class="library-fade-in group rounded-xl border border-border bg-surface-1 p-4 transition-colors hover:border-accent/50 hover:bg-surface-2"
+    class="ui-lift library-fade-in group rounded-xl border border-border bg-surface-1 p-4 hover:border-field-border hover:bg-surface-2"
     class:border-accent={recentlyCreated === entry.id}
   >
     <button class="block w-full rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-accent" onclick={() => void open(entry)}>
       <h2 class="text-sm font-medium tracking-[-0.01em]">{entry.name}</h2>
       {#if entry.description}<p class="mt-1 line-clamp-2 text-xs text-text-secondary">{entry.description}</p>{/if}
-      <p class="mt-2 text-[11px] text-text-muted">{entry.item_count} {entry.item_count === 1 ? 'item' : 'items'}</p>
+      {#if entry.preview_item_ids?.length}
+        <div class="mt-3 flex gap-1.5" aria-hidden="true">
+          {#each entry.preview_item_ids as itemId (itemId)}
+            <img src={`/api/thumbnail/${itemId}`} alt="" loading="lazy" decoding="async" class="h-14 w-10 rounded-md border border-border object-cover" onerror={(event) => event.currentTarget.remove()} />
+          {/each}
+        </div>
+      {/if}
+      <p class="mt-2 text-xs text-text-muted">{entry.item_count === 0 ? 'Empty — add your first book' : `${entry.item_count} ${entry.item_count === 1 ? 'book' : 'books'} · ordered sequence`}</p>
     </button>
     <div class="mt-2 flex justify-end">
       <button
-        class="rounded px-1.5 py-1 text-[10px] text-text-muted transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 {confirmingFor === entry.id
+        class="rounded px-1.5 py-1 text-xs text-text-muted transition-colors opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 {confirmingFor === entry.id
           ? 'text-error'
           : 'hover:text-error'}"
         onclick={(event) => { event.stopPropagation(); if (confirmingFor === entry.id) { confirmingFor = null; void deleteCollection(entry); } else { confirmingFor = entry.id; } }}
@@ -226,9 +233,9 @@
 
 {#if openCollection}
   <!-- Collection detail -->
-  <div class="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-6">
+  <div class="flex flex-col gap-3">
     <div class="shrink-0">
-      <button class="text-[11px] text-text-secondary hover:text-text-primary" onclick={backToList}>← Collections</button>
+      <button class="text-xs text-text-secondary hover:text-text-primary" onclick={backToList}>← Collections</button>
       {#if editingDetails}
         <form class="mt-2 max-w-xl space-y-2" onsubmit={(event) => { event.preventDefault(); void saveDetails(); }}>
           <label class="sr-only" for="edit-collection-name">Collection name</label>
@@ -238,20 +245,20 @@
           <div class="flex gap-2"><button class="ui-button-primary px-3 py-1.5 text-xs disabled:opacity-50" disabled={!editName.trim() || savingDetails} type="submit">{savingDetails ? 'Saving…' : 'Save details'}</button><button class="rounded px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" type="button" onclick={() => editingDetails = false}>Cancel</button></div>
         </form>
       {:else}
-        <div class="mt-1 flex flex-wrap items-center gap-2"><h1 class="text-lg font-medium tracking-[-0.01em]">{openCollection.name}</h1><button class="rounded px-2 py-1 text-[11px] text-text-secondary hover:bg-surface-2 hover:text-text-primary" onclick={startEditingDetails}>Edit details</button></div>
+        <div class="mt-1 flex flex-wrap items-center gap-2"><h1 class="ui-title text-lg text-text-primary">{openCollection.name}</h1><button class="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-2 hover:text-text-primary" onclick={startEditingDetails}>Edit details</button></div>
         {#if openCollection.description}<p class="mt-0.5 max-w-xl text-xs text-text-secondary">{openCollection.description}</p>{:else}<p class="mt-0.5 text-xs text-text-muted">No description yet.</p>{/if}
-        <p class="mt-1 text-[11px] text-text-muted">{openCollection.item_count} {openCollection.item_count === 1 ? 'book' : 'books'} · topic collection</p>
+        <p class="mt-1 text-xs text-text-muted">{openCollection.item_count} {openCollection.item_count === 1 ? 'book' : 'books'} · an ordered sequence</p>
       {/if}
     </div>
 
     <div class="flex flex-wrap gap-2 border-y border-border py-3">
       <button class="ui-button-primary px-3 py-1.5 text-xs" onclick={() => (addPickerOpen = true)}>Add books</button>
-      <button class="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" class:bg-surface-2={manageOrder} onclick={() => (manageOrder = !manageOrder)}>{manageOrder ? 'Done arranging' : 'Arrange reading order'}</button>
-      {#if manageOrder}<span class="self-center text-[11px] text-text-muted">This sequence is saved automatically.</span>{/if}
+      <button class="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" class:bg-surface-2={manageOrder} onclick={() => (manageOrder = !manageOrder)}>{manageOrder ? 'Done' : 'Reorder books'}</button>
+      {#if manageOrder}<span class="self-center text-xs text-text-muted">Use ↑ ↓ on each cover. Order saves automatically.</span>{/if}
     </div>
 
-    {#if addPickerOpen}<form class="rounded-xl border border-accent/30 bg-surface-1 p-3 shadow-lg" onsubmit={(event) => event.preventDefault()}>
-      <div class="mb-2 flex items-center justify-between gap-3"><div><p class="text-sm font-medium">Add books</p><p class="text-[11px] text-text-muted">Search the library, select one or more, then add them together.</p></div><button class="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-2" onclick={() => (addPickerOpen = false)}>Close</button></div>
+    {#if addPickerOpen}<form class="rounded-xl border border-border bg-surface-1 p-3 shadow-sm" onsubmit={(event) => event.preventDefault()}>
+      <div class="mb-2 flex items-center justify-between gap-3"><div><p class="text-sm font-medium">Add books</p><p class="text-xs text-text-muted">Search the library, select one or more, then add them together.</p></div><button class="rounded px-2 py-1 text-xs text-text-secondary hover:bg-surface-2" onclick={() => (addPickerOpen = false)}>Close</button></div>
       <label class="sr-only" for="collection-add">Search library to add</label>
       <input
         id="collection-add"
@@ -263,13 +270,17 @@
       />
       {#if addItemQuery.trim()}
         <div class="mt-2 rounded-lg border border-border bg-surface-1 p-2">
-          {#if addResults.length === 0}<p class="px-1 py-2 text-[11px] text-text-muted">No unadded items match.</p>
+          {#if addResults.length === 0}<p class="px-1 py-2 text-xs text-text-muted">No unadded items match.</p>
           {:else}
             <ul class="divide-y divide-border">
               {#each addResults as result (result.id)}
-                <li class="flex items-center justify-between gap-3 px-1 py-2">
-                  <span class="min-w-0 truncate text-xs">{result.title}</span>
-                  <label class="flex shrink-0 items-center gap-2 text-[11px] text-text-secondary"><input type="checkbox" checked={addSelection.has(result.id)} onchange={() => toggleAddSelection(result)} /> Select</label>
+                <li class="flex items-center gap-3 px-1 py-2">
+                  <img src={`/api/thumbnail/${result.id}`} alt="" loading="lazy" decoding="async" class="h-10 w-7 shrink-0 rounded-sm border border-border object-cover" onerror={(event) => event.currentTarget.remove()} />
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate text-xs text-text-primary">{result.title}</span>
+                    <span class="block truncate text-xs text-text-muted">{result.authors || 'Unknown author'}</span>
+                  </span>
+                  <label class="flex shrink-0 items-center gap-2 text-xs text-text-secondary"><input type="checkbox" checked={addSelection.has(result.id)} onchange={() => toggleAddSelection(result)} /> Select</label>
                 </li>
               {/each}
             </ul>
@@ -290,14 +301,14 @@
         {/each}
       </div>
     {:else if openItems.length === 0}
-      <EmptyState title="This collection is empty" message="Search your library above to add its first item." />
+      <EmptyState title="This collection is empty" message="Collections are ordered sequences. Add books above to give this one its first item." />
     {:else}
       <section class="book-grid min-h-0">
         {#each openItems as item, index (item.id)}
           <div class="relative">
-            {#if manageOrder}<span class="absolute left-2 top-2 z-10 rounded bg-surface-0/90 px-2 py-1 text-[11px] font-medium tabular-nums text-text-secondary">{index + 1}</span>{/if}
+            {#if manageOrder}<span class="absolute left-2 top-2 z-10 rounded bg-surface-0/90 px-2 py-1 text-xs font-medium tabular-nums text-text-secondary">{index + 1}</span>{/if}
             <BookCard {item} isSelected={false} query="" onClick={(entry) => void goto(`/reader/${entry.id}?returnTo=${encodeURIComponent('/collections')}`)} />
-            {#if manageOrder}<div class="mt-1 flex gap-1"><button class="flex-1 rounded py-1 text-center text-[10px] text-text-muted hover:bg-surface-2 disabled:opacity-30" disabled={index === 0} title="Move earlier" onclick={() => void moveItem(index, -1)}>↑ Earlier</button><button class="flex-1 rounded py-1 text-center text-[10px] text-text-muted hover:bg-surface-2 disabled:opacity-30" disabled={index === openItems.length - 1} title="Move later" onclick={() => void moveItem(index, 1)}>Later ↓</button></div><button class="mt-1 w-full rounded py-1 text-center text-[10px] text-text-muted transition-colors hover:text-error" onclick={() => void removeItem(item)}>Remove</button>{/if}
+            {#if manageOrder}<div class="mt-1 flex gap-1"><button class="flex-1 rounded py-1 text-center text-xs text-text-muted hover:bg-surface-2 disabled:opacity-30" disabled={index === 0} title="Move earlier" onclick={() => void moveItem(index, -1)}>↑ Up</button><button class="flex-1 rounded py-1 text-center text-xs text-text-muted hover:bg-surface-2 disabled:opacity-30" disabled={index === openItems.length - 1} title="Move later" onclick={() => void moveItem(index, 1)}>Down ↓</button></div><button class="mt-1 w-full rounded py-1 text-center text-xs text-text-muted transition-colors hover:text-error" onclick={() => void removeItem(item)}>Remove</button>{/if}
           </div>
         {/each}
       </section>
@@ -305,18 +316,19 @@
   </div>
 {:else}
   <!-- Collections index -->
-  <div class="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-6">
+  <div class="flex flex-col gap-4">
     <div class="shrink-0">
-      <h1 class="text-lg font-medium tracking-[-0.01em]">Collections</h1>
-      <p class="mt-0.5 text-xs text-text-secondary">Group related books into named sets you come back to.</p>
+      <h1 class="ui-title text-lg text-text-primary">Collections</h1>
+      <p class="mt-0.5 max-w-2xl text-xs leading-relaxed text-text-secondary">Reading sequences you curate by hand — like a syllabus or a finish-by-Friday stack. Categories and tags sort themselves; collections are yours to arrange.</p>
     </div>
 
     <form class="shrink-0 rounded-xl border border-border bg-surface-0 p-3" onsubmit={createCollection}>
+      <p class="ui-label mb-2 text-text-muted">New collection</p>
       <div class="flex flex-wrap items-center gap-2">
         <label class="sr-only" for="collection-name">Collection name</label>
-        <input id="collection-name" bind:value={name} class="ui-field min-w-[12rem] flex-1 text-xs" placeholder="New collection name" autocomplete="off" maxlength="80" />
+        <input id="collection-name" bind:value={name} class="ui-field min-w-[12rem] flex-1 text-xs" placeholder="e.g. Operating systems deep dive" autocomplete="off" maxlength="80" />
         <label class="sr-only" for="collection-description">Description</label>
-        <input id="collection-description" bind:value={description} class="ui-field min-w-[10rem] flex-[2] text-xs" placeholder="Optional description" autocomplete="off" maxlength="280" />
+        <input id="collection-description" bind:value={description} class="ui-field min-w-[10rem] flex-[2] text-xs" placeholder="What is this sequence for? (optional)" autocomplete="off" maxlength="280" />
         <button class="ui-button-primary text-xs disabled:opacity-50" disabled={!name.trim() || creating} type="submit">Create collection</button>
       </div>
     </form>

@@ -2,11 +2,25 @@
 
 All notable changes to Library are documented here.
 
-## [0.2.1] - 2026-11-06
+## [0.2.1] - 2026-12-09
+
+### Added
+
+- A shelf-first redesign of the reading workspace, built on one grey-scale token system with link blue reserved for links, focus, and selection: books stand on shelf planks with pointer-tracked 3D cover tilt, stamped reading-state chips, floating pill search, and a filters popover on All Library.
+- A Settings page in the style of modern desktop settings: a section rail (General, Library, Reading, Diagnostics, Shortcuts, About) with grouped setting rows. General gains working Theme (System/Light/Dark) and Motion (System/Reduced/Full) controls; the sidebar slimmed to primary places plus Settings, with Diagnostics and Shortcuts now living in Settings.
+- A new Shelfmark logo and app icon (three book spines on a shelf line) across the favicon, sidebar brand, and desktop bundle, replacing the starter template favicon.
+- Diagnostics behind a feature flag at every level: `VITE_LIBRARY_DIAGNOSTICS=false` at build time excludes the Diagnostics panel from the frontend bundle (verified by bundle inspection), the Settings → General toggle hides the UI and stops collection at runtime, and `LIBRARY_DIAGNOSTICS=false` unregisters the runtime diagnostics endpoints.
+- Contextual item preview on All Library: the preview rail appears when a book is selected (with a close button) instead of reserving an empty column, and loading/error states were rebuilt — previous results stay on screen during refetches with shelf-shaped skeletons, partial failures show an inline banner, and errors present a friendly message with the technical cause as detail instead of a raw status line.
+- Collections carry first-cover previews (`preview_item_ids` from the collections API) and plainer language throughout: ordered sequences you curate, cover thumbnails in the add-from-library picker, and a delete action that is visible without hover.
 
 ### Fixed
 
 - The packaged EPUB smoke harness opens its seeded fixture again: the Dashboard home route restored the `smoke_item_id` reader handoff that previously lived on the old library home route, so CI's launch validation no longer times out waiting for rendition diagnostics.
+- Ctrl+\ toggles the sidebar even while a text field is focused, with a `code`-based fallback for layouts and embedded webviews where the key value differs; sidebar shortcut hints now show the correct modifier per platform.
+- Startup diagnostics reported uptime instead of startup time (`module_elapsed_ms` grew without bound); the value is now frozen when the HTTP server becomes ready.
+- Long-animation-frame telemetry no longer records hidden-tab artifacts inflated by rAF throttling and laptop sleep; cover `will-change` is scoped to hover/focus, and shelf entrance animations are limited to the first screenful of cards.
+- Light-mode shadows run at roughly half strength through per-theme shadow tokens, so stacked borders and shadows no longer read as a heavy outline on near-white surfaces.
+- The sidebar highlight never measured its target (a curried action factory received the element as its index), leaving the selected-item highlight permanently hidden; the highlight now tracks the active route.
 
 ## [0.2.0] - 2026-11-06
 

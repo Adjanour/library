@@ -11,15 +11,18 @@
     saveReaderPreferences,
   } from '$lib/readerPreferences';
 
-  let { settings, onClose, onSave, onSaveReading, embedded = false }: {
+  let { settings, onClose, onSave, onSaveReading, embedded = false, initialSection = 'library', hideHeader = false }: {
     settings: AppSettings;
     onClose?: () => void;
     onSave: (directories: string[], pageSize: number) => Promise<void>;
     onSaveReading: (preferences: typeof DEFAULT_READER_PREFERENCES) => Promise<void>;
     embedded?: boolean;
+    initialSection?: 'library' | 'reading' | 'about';
+    hideHeader?: boolean;
   } = $props();
 
-  let section = $state<'library' | 'reading' | 'about'>('library');
+  // svelte-ignore state_referenced_locally -- initialSection is mount-only by design; the parent remounts per section
+  let section = $state<'library' | 'reading' | 'about'>(initialSection);
   let directories = $state<string[]>([]);
   let newDirectory = $state('');
   let catalogPageSize = $state(24);
@@ -78,20 +81,20 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class={embedded ? 'flex h-full items-center justify-center' : 'fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-5 backdrop-blur-[2px]'} onclick={() => !embedded && onClose?.()} onkeydown={(event) => !embedded && event.key === 'Escape' && onClose?.()}>
+<div class={hideHeader ? 'w-full' : embedded ? 'flex h-full items-center justify-center' : 'fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-5 backdrop-blur-[2px]'} onclick={() => !embedded && onClose?.()} onkeydown={(event) => !embedded && event.key === 'Escape' && onClose?.()}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class={embedded ? 'flex h-full min-h-[32rem] w-full flex-col bg-surface-0' : 'flex h-[min(620px,88vh)] w-full max-w-3xl overflow-hidden rounded-2xl border border-border bg-surface-0 shadow-2xl'} role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : 'true'} aria-label="Settings" tabindex="-1" onclick={(event) => event.stopPropagation()} onkeydown={(event) => { event.stopPropagation(); if (!embedded && event.key === 'Escape') onClose?.(); }}>
+  <div class={hideHeader ? 'flex w-full flex-col' : embedded ? 'flex h-full min-h-[32rem] w-full flex-col bg-surface-0' : 'ui-dialog flex h-[min(620px,88vh)] w-full max-w-3xl overflow-hidden rounded-2xl border border-border bg-surface-0 shadow-sm'} role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : 'true'} aria-label="Settings" tabindex="-1" onclick={(event) => event.stopPropagation()} onkeydown={(event) => { event.stopPropagation(); if (!embedded && event.key === 'Escape') onClose?.(); }}>
     <aside class:hidden={embedded} class="w-44 shrink-0 border-r border-border bg-surface-1 p-3">
       <div class="px-2 pt-1 pb-4 text-base font-semibold">Settings</div>
       <nav class="space-y-1" aria-label="Settings sections">
-        <button class="w-full rounded-lg px-2.5 py-2 text-left text-sm" class:bg-accent={section === 'library'} class:text-white={section === 'library'} class:hover:bg-surface-3={section !== 'library'} onclick={() => section = 'library'}>Library</button>
-        <button class="w-full rounded-lg px-2.5 py-2 text-left text-sm" class:bg-accent={section === 'reading'} class:text-white={section === 'reading'} class:hover:bg-surface-3={section !== 'reading'} onclick={() => section = 'reading'}>Reading</button>
-        <button class="w-full rounded-lg px-2.5 py-2 text-left text-sm" class:bg-accent={section === 'about'} class:text-white={section === 'about'} class:hover:bg-surface-3={section !== 'about'} onclick={() => section = 'about'}>About</button>
+        <button class="w-full rounded-lg px-2.5 py-2 text-left text-sm" class:bg-surface-3={section === 'library'} class:text-text-primary={section === 'library'} class:hover:bg-surface-3={section !== 'library'} onclick={() => section = 'library'}>Library</button>
+        <button class="w-full rounded-lg px-2.5 py-2 text-left text-sm" class:bg-surface-3={section === 'reading'} class:text-text-primary={section === 'reading'} class:hover:bg-surface-3={section !== 'reading'} onclick={() => section = 'reading'}>Reading</button>
+        <button class="w-full rounded-lg px-2.5 py-2 text-left text-sm" class:bg-surface-3={section === 'about'} class:text-text-primary={section === 'about'} class:hover:bg-surface-3={section !== 'about'} onclick={() => section = 'about'}>About</button>
       </nav>
     </aside>
 
     <section class="min-w-0 flex-1 flex flex-col">
-      <header class="shrink-0 border-b border-border px-6" class:h-14={!embedded}>
+      {#if !hideHeader}<header class="shrink-0 border-b border-border px-6" class:h-14={!embedded}>
         <div class="flex h-14 items-center">
           {#if embedded}
             <h2 class="mr-8 text-lg font-semibold">Settings</h2>
@@ -104,7 +107,7 @@
         <div class="flex-1"></div>
         {#if onClose}<button class="rounded-lg p-1.5 text-text-muted hover:bg-surface-2 hover:text-text-primary" aria-label="Close settings" onclick={onClose}>✕</button>{/if}
         </div>
-      </header>
+      </header>{/if}
 
       <div class="flex-1 overflow-y-auto p-6">
         {#if section === 'library'}
@@ -115,7 +118,7 @@
             <div class="mt-6 max-w-3xl overflow-hidden rounded-xl border border-border bg-surface-1">
               {#each directories as directory, index}
                 <div class="flex items-center gap-3 px-4 py-3" class:border-b={index < directories.length - 1} class:border-border={index < directories.length - 1}>
-                  <svg class="shrink-0 text-accent" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6.5h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 9h18"/></svg>
+                  <svg class="shrink-0 text-text-muted" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6.5h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 9h18"/></svg>
                   <span class="min-w-0 flex-1 truncate text-sm" title={directory}>{directory}</span>
                   <button class="rounded-md px-2 py-1 text-xs text-text-muted hover:bg-error/15 hover:text-error" aria-label={`Remove ${directory}`} onclick={() => directories = directories.filter((_, i) => i !== index)}>Remove</button>
                 </div>
@@ -147,7 +150,7 @@
             <div class="mt-6 grid grid-cols-[1fr_180px] items-center gap-x-8 gap-y-4 rounded-xl border border-border bg-surface-1 p-5 text-sm">
               <label for="reader-font">Typeface</label>
               <select id="reader-font" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.fontFamily}>
-                <option value="default">IBM Plex Serif</option><option value="sans">IBM Plex Sans</option><option value="serif">Serif</option><option value="mono">Monospace</option>
+                <option value="default">IBM Plex Serif</option><option value="sans">Inter</option><option value="serif">Serif</option><option value="mono">Monospace</option>
               </select>
               <label for="reader-size">EPUB text size</label>
               <select id="reader-size" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.fontSize}>
@@ -196,13 +199,13 @@
         <footer class="min-h-16 shrink-0 border-t border-border px-6 py-3 flex items-center gap-3" class:mt-auto={!embedded}>
           {#if error}<p class="min-w-0 flex-1 text-xs text-error">{error}</p>{:else}<div class="flex-1"></div>{/if}
            {#if onClose}<button class="rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-2" onclick={onClose}>Cancel</button>{/if}
-          <button class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={saving} onclick={save}>{saving ? 'Saving…' : 'Save & rescan'}</button>
+          <button class="ui-button-primary px-4 py-2 text-sm" disabled={saving} onclick={save}>{saving ? 'Saving…' : 'Save & rescan'}</button>
         </footer>
       {:else if section === 'reading'}
         <footer class="min-h-16 shrink-0 border-t border-border px-6 py-3 flex items-center gap-3">
           <div class="flex-1 text-xs text-success">{readingSaved ? 'Reading defaults saved.' : ''}</div>
           <button class="rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-2" onclick={resetReadingPreferences}>Reset defaults</button>
-          <button class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={savingReading} onclick={saveReadingPreferences}>{savingReading ? 'Saving…' : 'Save preferences'}</button>
+          <button class="ui-button-primary px-4 py-2 text-sm" disabled={savingReading} onclick={saveReadingPreferences}>{savingReading ? 'Saving…' : 'Save preferences'}</button>
         </footer>
       {/if}
     </section>

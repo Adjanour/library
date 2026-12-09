@@ -11,7 +11,12 @@ export function firstAppPaint(): boolean {
   return first;
 }
 
-/** The user asked the system for reduced motion. */
+/** The user asked the system for reduced motion, or set an in-app override. */
 export function reducedMotion(): boolean {
+  try {
+    const override = localStorage.getItem('library-motion');
+    if (override === 'reduced') return true;
+    if (override === 'full') return false;
+  } catch { /* storage unavailable: fall through to the OS preference */ }
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }

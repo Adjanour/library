@@ -34,21 +34,21 @@
 <nav class="flex items-center gap-1" aria-label={label}>
   <button
     type="button"
-    class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface-0 px-2 text-[11px] text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
+    class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface-0 px-2 text-xs text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
     disabled={page <= 1}
     aria-label="Go to previous page"
     onclick={() => onChange(page - 1)}
   >
-    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
   </button>
   {#each pages() as entry, index (index)}
     {#if entry === 'gap'}
-      <span class="flex h-7 min-w-7 items-center justify-center text-[11px] text-text-muted" aria-hidden="true">…</span>
+      <span class="flex h-7 min-w-7 items-center justify-center text-xs text-text-muted" aria-hidden="true">…</span>
     {:else}
       <button
         type="button"
-        class="inline-flex h-7 min-w-7 items-center justify-center rounded-md border px-1.5 text-[11px] transition-colors {entry === page
-          ? 'border-accent bg-accent text-white'
+        class="inline-flex h-7 min-w-7 items-center justify-center rounded-md border px-1.5 text-xs transition-colors {entry === page
+          ? 'border-border bg-surface-3 text-text-primary'
           : 'border-transparent bg-surface-0 text-text-secondary hover:bg-surface-2 hover:text-text-primary'}"
         aria-current={entry === page ? 'page' : undefined}
         aria-label={`Go to page ${entry}`}
@@ -58,11 +58,11 @@
   {/each}
   <button
     type="button"
-    class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface-0 px-2 text-[11px] text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
+    class="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface-0 px-2 text-xs text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary disabled:pointer-events-none disabled:opacity-40"
     disabled={page >= totalPages}
     aria-label="Go to next page"
     onclick={() => onChange(page + 1)}
   >
-    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
   </button>
 </nav>
