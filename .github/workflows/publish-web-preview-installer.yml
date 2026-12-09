@@ -1,7 +1,12 @@
-name: Publish preview installers
+name: Publish release installers
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to attach signed installers and manifest to (for example v0.2.1)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -224,7 +229,7 @@ jobs:
           path: publish/*
 
   manifest:
-    name: Sign preview manifest
+    name: Sign desktop manifest
     needs: [build, desktop-linux, desktop-windows, desktop-macos]
     runs-on: ubuntu-latest
     steps:
@@ -244,22 +249,24 @@ jobs:
         working-directory: installer
         env:
           LIBRARY_INSTALLER_SIGNING_SEED: ${{ secrets.LIBRARY_INSTALLER_SIGNING_SEED }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           test -n "$LIBRARY_INSTALLER_SIGNING_SEED"
+          test -n "$RELEASE_TAG"
           cd "$GITHUB_WORKSPACE/publish"
-          bash "$GITHUB_WORKSPACE/installer/scripts/generate-preview-manifest.sh" "$GITHUB_WORKSPACE/installer/manifests/web-preview-0.1.1.json" library-preview-manifest.json "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.1-preview.1"
+          bash "$GITHUB_WORKSPACE/installer/scripts/generate-preview-manifest.sh" "$GITHUB_WORKSPACE/installer/manifests/web-preview-0.1.1.json" library-desktop-manifest.json "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG" "${RELEASE_TAG#v}" "release" "Library Desktop"
           cd "$GITHUB_WORKSPACE/installer"
-          mise exec -- zig build run -- sign-manifest "$GITHUB_WORKSPACE/publish/library-preview-manifest.json" "$GITHUB_WORKSPACE/publish/library-web-preview-manifest.signed"
-          grep -q '^public_key=21dbc24320a3d009b8ab0a6854859d64c4a936b4033703cfe2edc105c95a682b$' "$GITHUB_WORKSPACE/publish/library-web-preview-manifest.signed"
-          (cd "$GITHUB_WORKSPACE/publish" && sha256sum library-web-preview-manifest.signed > library-web-preview-manifest.signed.sha256)
+          mise exec -- zig build run -- sign-manifest "$GITHUB_WORKSPACE/publish/library-desktop-manifest.json" "$GITHUB_WORKSPACE/publish/library-desktop-manifest.signed"
+          grep -q '^public_key=21dbc24320a3d009b8ab0a6854859d64c4a936b4033703cfe2edc105c95a682b$' "$GITHUB_WORKSPACE/publish/library-desktop-manifest.signed"
+          (cd "$GITHUB_WORKSPACE/publish" && sha256sum library-desktop-manifest.signed > library-desktop-manifest.signed.sha256)
 
       - uses: actions/upload-artifact@v4
         with:
-          name: web-preview-manifest
+          name: desktop-manifest
           path: |
-            publish/library-preview-manifest.json
-            publish/library-web-preview-manifest.signed
-            publish/library-web-preview-manifest.signed.sha256
+            publish/library-desktop-manifest.json
+            publish/library-desktop-manifest.signed
+            publish/library-desktop-manifest.signed.sha256
 
   publish:
     name: Attach installers to preview release
@@ -280,13 +287,13 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: web-preview-manifest
+          name: desktop-manifest
           path: publish
 
       - name: Upload verified installer assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v0.1.1-preview.1
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           gh release upload "$RELEASE_TAG" publish/* --clobber --repo "$GITHUB_REPOSITORY"

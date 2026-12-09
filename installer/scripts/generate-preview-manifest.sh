@@ -4,8 +4,14 @@ set -euo pipefail
 base_manifest=${1:?base manifest path required}
 output_manifest=${2:?output manifest path required}
 release_base=${3:?release base URL required}
+# Optional overrides: $4 version, $5 channel, $6 display_name.
+# Defaults preserve the historical preview behaviour exactly.
 version=$(jq -r '.packages[] | select(.id == "web_preview") | .version' "$base_manifest")
+if [ -n "${4:-}" ]; then version="$4"; fi
 test "$version" != "null"
+channel=$(jq -r '.channel' "$base_manifest")
+if [ -n "${5:-}" ]; then channel="$5"; fi
+display_name=${6:-Library Desktop Preview}
 
 artifact_json() {
   local name=$1
@@ -39,14 +45,17 @@ macos_aarch64=$(artifact_json library-desktop-macos-aarch64.zip macos aarch64 po
 jq \
   --arg generated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg version "$version" \
+  --arg channel "$channel" \
+  --arg display_name "$display_name" \
   --argjson linux "$linux" \
   --argjson windows "$windows" \
   --argjson macos_x86_64 "$macos_x86_64" \
   --argjson macos_aarch64 "$macos_aarch64" \
   '.generated_at = $generated_at
+   | .channel = $channel
    | .packages = ([.packages[] | select(.id != "library_desktop")] + [{
        id: "library_desktop",
-       display_name: "Library Desktop Preview",
+       display_name: $display_name,
        version: $version,
        license: "MIT",
        source_url: "https://github.com/Adjanour/library",
