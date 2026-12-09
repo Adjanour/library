@@ -383,7 +383,7 @@
               placeholder={searchScope === "catalog" ? "Search titles, authors, and metadata" : "Find passages in indexed documents"}
               autocomplete="off"
             />
-            <span class="pointer-events-none absolute inset-y-0 end-4 flex items-center font-mono text-sm leading-none text-text-muted" aria-hidden="true">/</span>
+            <span class="pointer-events-none absolute inset-y-0 end-3.5 flex items-center" aria-hidden="true"><kbd class="rounded-sm border border-border bg-surface-3 px-1.5 py-0.5 font-mono text-xs leading-none text-text-muted">/</kbd></span>
           </div>
         </form>
       </div>
@@ -703,6 +703,14 @@
     padding-inline-end: 2.75rem;
     font-size: 0.9375rem;
     box-shadow: var(--field-shadow), var(--float-shadow);
+  }
+  /* The hero search reads by fill and shadow, not a heavy outline:
+     hairline border at rest, full-strength ring only on focus. */
+  .catalog-search-input.ui-field:not(:focus-visible) {
+    border-color: var(--border);
+  }
+  .catalog-search-input.ui-field:hover:not(:focus-visible) {
+    border-color: var(--grey-6);
   }
   .catalog-search-float {
     transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
