@@ -8,7 +8,7 @@ export const PDF_ZOOMS: readonly number[] = [80, 100, 110, 120, 135, 150, 175, 2
 
 export type ReaderPreferences = {
   fontSize: number;
-  fontFamily: "default" | "serif" | "sans" | "mono";
+  fontFamily: "default" | "serif" | "sans" | "mono" | "newsreader";
   lineHeight: number;
   contentWidth: number;
   theme: "auto" | "light" | "sepia" | "dark" | "black";
@@ -34,7 +34,7 @@ function allowed(value: number, values: readonly number[], fallback: number) {
 
 export function normalizeReaderPreferences(value: unknown): ReaderPreferences {
   const raw = value && typeof value === "object" ? value as Partial<ReaderPreferences> : {};
-  const fontFamilies = ["default", "serif", "sans", "mono"];
+  const fontFamilies = ["default", "serif", "sans", "mono", "newsreader"];
   const themes = ["auto", "light", "sepia", "dark", "black"];
   return {
     fontSize: allowed(Number(raw.fontSize), FONT_SIZES, DEFAULT_READER_PREFERENCES.fontSize),

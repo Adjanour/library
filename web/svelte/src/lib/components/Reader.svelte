@@ -18,6 +18,12 @@
     import inter400Url from "@fontsource/inter/files/inter-latin-400-normal.woff2?url";
     import inter500Url from "@fontsource/inter/files/inter-latin-500-normal.woff2?url";
     import inter600Url from "@fontsource/inter/files/inter-latin-600-normal.woff2?url";
+    import plexSerif500ItalicUrl from "@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-500-italic.woff2?url";
+    import plexSerif600ItalicUrl from "@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-600-italic.woff2?url";
+    import newsreader400Url from "@fontsource/newsreader/files/newsreader-latin-400-normal.woff2?url";
+    import newsreader400ItalicUrl from "@fontsource/newsreader/files/newsreader-latin-400-italic.woff2?url";
+    import newsreader500Url from "@fontsource/newsreader/files/newsreader-latin-500-normal.woff2?url";
+    import newsreader600Url from "@fontsource/newsreader/files/newsreader-latin-600-normal.woff2?url";
     import {
         CONTENT_WIDTHS,
         DEFAULT_READER_PREFERENCES,
@@ -42,6 +48,7 @@
     let rendition: any = null;
     let book: any = null;
     let ready = $state(false);
+    let locationsReady = $state(false);
     let loading = $state(true);
     let error = $state("");
     let currentPercent = $state(0);
@@ -282,6 +289,7 @@
         serif: "'IBM Plex Serif', Georgia, 'Times New Roman', serif",
         sans: "Inter, ui-sans-serif, system-ui, sans-serif",
         mono: "ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace",
+        newsreader: "'Newsreader', Georgia, serif",
     };
     const THEMES: Record<string, { bg: string; fg: string }> = {
         light: { bg: "#ffffff", fg: "#1a1a1a" },
@@ -375,6 +383,18 @@
         showPanel = null;
         await tick();
         if (wasContents) contentsButton?.focus({ preventScroll: true });
+    }
+
+    function onTocKeydown(event: KeyboardEvent) {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const buttons = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button")];
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        if (index < 0) return;
+        const target = buttons[index + (event.key === "ArrowDown" ? 1 : -1)];
+        if (target) {
+            event.preventDefault();
+            target.focus();
+        }
     }
 
     async function togglePanel(panel: "contents" | "bookmarks" | "search" | "highlights") {
@@ -657,6 +677,20 @@
     }
     async function next() { return advance(1); }
     async function prev() { return advance(-1); }
+    async function seekToPercent(percent: number) {
+        if (!rendition || navigating) return;
+        const p = Math.max(0, Math.min(100, percent)) / 100;
+        try {
+            const cfi = locationsReady ? book?.locations?.cfiFromPercentage(p) : null;
+            if (cfi) await displayLocation(cfi);
+            else if (book?.sections?.size) {
+                await gotoSectionIndex(Math.round(p * (book.sections.size - 1)));
+            }
+        } catch {
+            readerMessage = "Could not jump to that position.";
+        }
+    }
+
     async function gotoSectionIndex(index: number) {
         if (!rendition || navigating || !book?.sections?.size) return;
         navigating = true;
@@ -860,6 +894,12 @@
                                 ["library-fonts-plex-400-italic", "'IBM Plex Serif'", plexSerif400ItalicUrl, "400 italic"],
                                 ["library-fonts-plex-500", "'IBM Plex Serif'", plexSerif500Url, "500"],
                                 ["library-fonts-plex-600", "'IBM Plex Serif'", plexSerif600Url, "600"],
+                                ["library-fonts-plex-500-italic", "'IBM Plex Serif'", plexSerif500ItalicUrl, "500 italic"],
+                                ["library-fonts-plex-600-italic", "'IBM Plex Serif'", plexSerif600ItalicUrl, "600 italic"],
+                                ["library-fonts-newsreader-400", "'Newsreader'", newsreader400Url, "400"],
+                                ["library-fonts-newsreader-400-italic", "'Newsreader'", newsreader400ItalicUrl, "400 italic"],
+                                ["library-fonts-newsreader-500", "'Newsreader'", newsreader500Url, "500"],
+                                ["library-fonts-newsreader-600", "'Newsreader'", newsreader600Url, "600"],
                                 ["library-fonts-inter-400", "Inter", inter400Url, "400"],
                                 ["library-fonts-inter-500", "Inter", inter500Url, "500"],
                                 ["library-fonts-inter-600", "Inter", inter600Url, "600"],
@@ -909,6 +949,14 @@
             ready = true;
             loading = false;
             wakeChrome();
+            // Accurate percentages + scrubber seeking need the full CFI
+            // map; generate it during idle time, off the opening path.
+            const scheduleIdle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback?.bind(window);
+            const generateLocations = () => {
+                book?.locations?.generate(1024)?.then(() => { locationsReady = true; })?.catch(() => {});
+            };
+            if (scheduleIdle) scheduleIdle(generateLocations, { timeout: 3000 });
+            else setTimeout(generateLocations, 1200);
             requestAnimationFrame(() => profile?.stage("reader frame ready"));
 
             // Apply typography settings after display
@@ -1079,6 +1127,7 @@
                     value={settings.fontFamily} onchange={(e) => changeFontFamily(e.currentTarget.value)}>
                     <option value="default">Default</option>
                     <option value="serif">Serif</option>
+                    <option value="newsreader">Newsreader</option>
                     <option value="sans">Sans-serif</option>
                     <option value="mono">Monospace</option>
                 </select>
@@ -1156,6 +1205,15 @@
         <div class="h-0.5 bg-surface-2 shrink-0">
             <div class="h-full bg-ink transition-all" style="width: {currentPercent}%"></div>
         </div>
+        {#if !isPdf}
+            <div class="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-4 transition-opacity duration-300" class:opacity-0={chromeHidden}>
+                <div class="flex w-full max-w-xl items-center gap-3 rounded-full border border-border bg-surface-1/90 px-4 py-2 shadow-raised backdrop-blur" style:pointer-events={chromeHidden ? "none" : "auto"}>
+                    <span class="min-w-0 flex-1 truncate text-xs text-text-secondary">{currentChapter || "Reading"}</span>
+                    <input type="range" min="0" max="100" step="1" value={currentPercent} aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" onchange={(e) => void seekToPercent(e.currentTarget.valueAsNumber)} />
+                    <span class="shrink-0 text-xs tabular-nums text-text-secondary">{currentPercent}%</span>
+                </div>
+            </div>
+        {/if}
     {/if}
     {/if}
 
@@ -1186,7 +1244,8 @@
                     {#if contents.length === 0}
                         <div class="p-4 text-xs text-text-muted">This book does not provide a table of contents.</div>
                     {:else}
-                        <nav aria-label="Book chapters">
+                        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- arrow-key roving focus across the chapter buttons -->
+                        <nav aria-label="Book chapters" onkeydown={onTocKeydown}>
                             {#each contents as entry, index}
                                 {#if entry.href}
                                     <button class="w-full text-left py-2 pe-3 rounded text-sm text-text-secondary hover:bg-surface-3 aria-current:bg-surface-3 aria-current:text-text-primary wrap-anywhere"
@@ -1258,6 +1317,10 @@
 </div>
 
 <style>
+    .reader-scrubber {
+        accent-color: var(--link);
+        cursor: pointer;
+    }
     .reader-controls :global(button) {
         min-width: 24px;
         min-height: 24px;

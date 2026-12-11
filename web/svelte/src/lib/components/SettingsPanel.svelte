@@ -150,7 +150,7 @@
             <div class="mt-6 grid grid-cols-[1fr_180px] items-center gap-x-8 gap-y-4 rounded-xl border border-border bg-surface-1 p-5 text-sm">
               <label for="reader-font">Typeface</label>
               <select id="reader-font" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.fontFamily}>
-                <option value="default">IBM Plex Serif</option><option value="sans">Inter</option><option value="serif">Serif</option><option value="mono">Monospace</option>
+                <option value="default">IBM Plex Serif</option><option value="sans">Inter</option><option value="serif">Serif</option><option value="newsreader">Newsreader</option><option value="mono">Monospace</option>
               </select>
               <label for="reader-size">EPUB text size</label>
               <select id="reader-size" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.fontSize}>

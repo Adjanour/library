@@ -143,6 +143,27 @@
     } catch (e) { console.error(e); toast('Could not index this document'); }
     finally { indexingContent = false; }
   }
+  async function copyCitation() {
+    if (!item) return;
+    const authors = (item.authors || '').split(';').map((s) => s.trim()).filter(Boolean);
+    const authorPart = authors.length ? authors.join(', ') : 'Unknown author';
+    const yearPart = item.year ? ` (${item.year})` : '';
+    const tail = item.doi
+      ? ` https://doi.org/${item.doi}`
+      : item.isbn
+        ? ` ISBN ${item.isbn}`
+        : item.publisher
+          ? ` ${item.publisher}`
+          : '';
+    const citation = `${authorPart}${yearPart}. ${item.title}.${tail}`;
+    try {
+      await navigator.clipboard.writeText(citation);
+      toast('Citation copied');
+    } catch {
+      toast('Could not copy citation');
+    }
+  }
+
   async function findMetadata() {
     if (!item || enriching) return;
     enriching = true;
@@ -327,6 +348,9 @@
               {#if item.arxiv_id}<span class="rounded bg-surface-3 px-1.5 py-0.5 max-w-full break-all">arXiv {item.arxiv_id}</span>{/if}
             </div>
           {/if}
+          <div class="mt-2">
+            <button class="ui-button px-2.5 py-1 text-xs" onclick={copyCitation}>Copy citation</button>
+          </div>
           {#if relatedCopies.length > 0}
             <div class="mt-2 text-warning">{relatedCopies.length} related {relatedCopies.length === 1 ? 'copy' : 'copies'} found</div>
           {/if}

@@ -17,6 +17,9 @@ importers:
       '@fontsource/inter':
         specifier: ^5.3.1
         version: 5.3.1
+      '@fontsource/newsreader':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@intity/epub-js':
         specifier: ^0.3.98
         version: 0.3.98
@@ -138,6 +141,9 @@ packages:
 
   '@fontsource/inter@5.3.1':
     resolution: {integrity: sha512-RaUCOltVCcHt10SO6RK5+93r+TfQkvgqZNetztdxEfEwb/+nLNGrDryDKg3giaDv5w5b9jL3WGFh4PIBUHhRHw==}
+
+  '@fontsource/newsreader@5.3.1':
+    resolution: {integrity: sha512-J5p6/1kMOBRwz09Jg+7S2TI3nIe/zYrIIW9ZK1LA4Xm2onRR2vd5BYMoisQ3/jeu/i9bzbTuf6i8b6BJCrdRdw==}
 
   '@intity/epub-js@0.3.98':
     resolution: {integrity: sha512-ljDtKgJZqi736oIXEqF40vsirGSRhEIbjcf830W97Wt2asDoObzKqhMMiF3BLKQ6+BE0QDOdjbk5E0wWsCobVA==}
@@ -1254,6 +1260,8 @@ snapshots:
   '@fontsource/ibm-plex-serif@5.3.0': {}
 
   '@fontsource/inter@5.3.1': {}
+
+  '@fontsource/newsreader@5.3.1': {}
 
   '@intity/epub-js@0.3.98':
     dependencies:

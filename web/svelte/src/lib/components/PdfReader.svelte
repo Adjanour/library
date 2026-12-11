@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount, onDestroy, tick } from "svelte";
+    import { onMount, onDestroy, tick, untrack } from "svelte";
     import ReaderWorkspace from "$lib/components/ReaderWorkspace.svelte";
     import { api } from "$lib/api";
     import { invalidate } from "$lib/queryInvalidation";
@@ -46,6 +46,55 @@
     let panelCloseButton = $state<HTMLButtonElement>();
     let outline = $state<{ title: string; dest: any; depth: number }[]>([]);
     let bookmarks = $state<{ id: number; location: string; label: string; percent: number }[]>([]);
+    let pdfInvert = $state(false);
+    $effect(() => {
+        let stored = false;
+        try { stored = localStorage.getItem(`library:pdf-invert:${item.id}`) === '1'; } catch {}
+        untrack(() => { pdfInvert = stored; });
+        applyInvert();
+    });
+    const portalCache = new Map<number, string>();
+    let portal = $state<{ x: number; y: number; page: number; url: string } | null>(null);
+    let portalTimer: ReturnType<typeof setTimeout> | undefined;
+    function applyInvert() {
+        if (viewerEl) viewerEl.style.filter = pdfInvert ? 'invert(0.92) hue-rotate(180deg)' : '';
+    }
+    function toggleInvert() {
+        pdfInvert = !pdfInvert;
+        try { localStorage.setItem(`library:pdf-invert:${item.id}`, pdfInvert ? '1' : '0'); } catch {}
+        applyInvert();
+    }
+    function schedulePortalHide() {
+        if (portalTimer) clearTimeout(portalTimer);
+        portalTimer = setTimeout(() => { portal = null; }, 180);
+    }
+    async function onPortalHover(event: MouseEvent) {
+        const anchor = (event.target as Element | null)?.closest?.('a') as HTMLAnchorElement | null;
+        const match = /#page=(\d+)/.exec(anchor?.getAttribute('href') || '');
+        if (!anchor || !match || !pdfDoc) { schedulePortalHide(); return; }
+        const targetPage = parseInt(match[1], 10);
+        if (!targetPage || targetPage === currentPage) { schedulePortalHide(); return; }
+        if (portalTimer) clearTimeout(portalTimer);
+        const rect = anchor.getBoundingClientRect();
+        const x = Math.max(8, Math.min(rect.left, window.innerWidth - 256));
+        const y = Math.min(rect.bottom + 8, window.innerHeight - 340);
+        portal = portal?.page === targetPage
+            ? { ...portal, x, y }
+            : { x, y, page: targetPage, url: portalCache.get(targetPage) ?? '' };
+        if (!portalCache.has(targetPage)) {
+            try {
+                const target = await pdfDoc.getPage(targetPage);
+                const viewport = target.getViewport({ scale: 0.5 });
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.ceil(viewport.width);
+                canvas.height = Math.ceil(viewport.height);
+                await target.render({ canvasContext: canvas.getContext('2d')!, viewport }).promise;
+                const url = canvas.toDataURL('image/png');
+                portalCache.set(targetPage, url);
+                if (portal?.page === targetPage) portal = { ...portal, url };
+            } catch {}
+        }
+    }
     let chromeHidden = $state(false);
     let chromeTimer: ReturnType<typeof setTimeout> | undefined;
     function wakeChrome() {
@@ -362,6 +411,7 @@
                 }
                 loading = false;
                 wakeChrome();
+                applyInvert();
                 onReady?.(totalPages);
                 queueProgressSync();
                 profile.stage("pages initialized");
@@ -468,6 +518,7 @@
     onDestroy(() => {
         mounted = false;
         if (chromeTimer) clearTimeout(chromeTimer);
+        if (portalTimer) clearTimeout(portalTimer);
         window.removeEventListener("keydown", onKey);
         resizeObserver?.disconnect();
         if (progressTimer) {
@@ -490,7 +541,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -- pointer movement only wakes the chrome; it activates nothing -->
-<div class="flex flex-col h-full min-h-0 bg-surface-0" onpointermove={onReaderPointerMove} onfocusin={wakeChrome}>
+<div class="flex flex-col h-full min-h-0 bg-surface-0" onpointermove={onReaderPointerMove} onfocusin={wakeChrome} onmouseover={onPortalHover} onmouseleave={schedulePortalHide}>
     <!-- PDF toolbar -->
     <div class="pdf-controls flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border bg-surface-1 shrink-0 text-xs transition-opacity duration-300" class:opacity-0={chromeHidden && !panel && !showSearch} class:pointer-events-none={chromeHidden && !panel && !showSearch}>
         <button
@@ -535,6 +586,7 @@
         <span class="w-12 text-center text-text-secondary tabular-nums">{scalePct}%</span>
         <button class="w-7 h-7 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Zoom in (+)" aria-label="Zoom in" disabled={loading || !!error} onclick={zoomIn}>+</button>
         <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30 tabular-nums" title={`Reset zoom to ${defaultScale}% (0)`} aria-label="Reset PDF zoom" disabled={loading || !!error} onclick={resetZoom}>{defaultScale}%</button>
+        <button class="p-1.5 rounded hover:bg-surface-3 transition-colors disabled:opacity-30" class:bg-surface-3={pdfInvert} title="Invert page colors for dark reading" aria-label="Invert page colors" aria-pressed={pdfInvert} disabled={loading || !!error} onclick={toggleInvert}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" /></svg></button>
         <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Fit to width" aria-pressed={zoomMode === "page-width"} disabled={loading || !!error} onclick={fitWidth}>Width</button>
         <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Fit whole page" aria-pressed={zoomMode === "page-fit"} disabled={loading || !!error} onclick={fitPage}>Page</button>
 
@@ -647,6 +699,16 @@
             <div bind:this={viewerEl} class="pdfViewer"></div>
         </div>
     </ReaderWorkspace>
+    {#if portal}
+        <div class="pointer-events-none fixed z-50 w-60 rounded-xl border border-border bg-surface-1 p-2 shadow-raised" style={`left:${portal.x}px;top:${portal.y}px`} role="tooltip">
+            {#if portal.url}
+                <img src={portal.url} alt="" class="w-full rounded-md border border-border" />
+            {:else}
+                <div class="aspect-[3/4] w-full animate-pulse rounded-md bg-surface-2"></div>
+            {/if}
+            <p class="mt-1.5 text-center text-xs text-text-muted">Page {portal.page}</p>
+        </div>
+    {/if}
 </div>
 
 <style>
