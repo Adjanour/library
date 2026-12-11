@@ -109,6 +109,23 @@
     }
 
     let mounted = true;
+    // pdf.js sizes canvas backing stores from window.devicePixelRatio.
+    // Embedded webviews on fractional-scaled displays can under-report
+    // it, leaving canvases rasterized small and upscaled blurry by the
+    // compositor. Floor the reported ratio at 2 while a PDF is open
+    // (restored on destroy); on honest HiDPI displays this is a no-op.
+    let restoreDpr: (() => void) | null = null;
+    function floorDevicePixelRatio() {
+        try {
+            const reported = window.devicePixelRatio || 1;
+            if (reported >= 2) return;
+            Object.defineProperty(window, 'devicePixelRatio', {
+                configurable: true,
+                get: () => 2,
+            });
+            restoreDpr = () => { delete (window as any).devicePixelRatio; };
+        } catch { /* read-only in some webviews: native rendering stands */ }
+    }
     let pdfjs: any = null;
     let viewerMod: any = null;
     let pdfViewer: any = null;
@@ -355,6 +372,7 @@
         const profile = startPerformanceJourney("pdf");
         profile.stage("mounted");
         window.addEventListener("keydown", onKey);
+        floorDevicePixelRatio();
         const readerState = Promise.all([
             api.bookmarks(item.id).catch(() => []),
             api.settings().catch(() => null),
@@ -519,6 +537,7 @@
         mounted = false;
         if (chromeTimer) clearTimeout(chromeTimer);
         if (portalTimer) clearTimeout(portalTimer);
+        restoreDpr?.();
         window.removeEventListener("keydown", onKey);
         resizeObserver?.disconnect();
         if (progressTimer) {
