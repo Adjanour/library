@@ -9,6 +9,15 @@
     import { releaseEpub, warmEpub } from "$lib/epubCache";
     import { openWithRenditionFallback, type EpubRenditionMethod } from "$lib/epubRendition";
     import { startPerformanceJourney, markPerformanceWorkflow } from "$lib/performanceTrace";
+    // Book iframes are separate documents: the app fonts must be declared
+    // inside each one or the chosen family silently falls back.
+    import plexSerif400Url from "@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-normal.woff2?url";
+    import plexSerif400ItalicUrl from "@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-italic.woff2?url";
+    import plexSerif500Url from "@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-500-normal.woff2?url";
+    import plexSerif600Url from "@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-600-normal.woff2?url";
+    import inter400Url from "@fontsource/inter/files/inter-latin-400-normal.woff2?url";
+    import inter500Url from "@fontsource/inter/files/inter-latin-500-normal.woff2?url";
+    import inter600Url from "@fontsource/inter/files/inter-latin-600-normal.woff2?url";
     import {
         CONTENT_WIDTHS,
         DEFAULT_READER_PREFERENCES,
@@ -272,7 +281,7 @@
         default: "'IBM Plex Serif', Georgia, 'Times New Roman', serif",
         serif: "'IBM Plex Serif', Georgia, 'Times New Roman', serif",
         sans: "Inter, ui-sans-serif, system-ui, sans-serif",
-        mono: "'JetBrains Mono', 'Courier New', monospace",
+        mono: "ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace",
     };
     const THEMES: Record<string, { bg: string; fg: string }> = {
         light: { bg: "#ffffff", fg: "#1a1a1a" },
@@ -318,13 +327,13 @@
         const idx = FONT_SIZES.indexOf(settings.fontSize);
         const nextIdx = Math.max(0, Math.min(FONT_SIZES.length - 1, idx + delta));
         settings.fontSize = FONT_SIZES[nextIdx];
-        applyFontSize();
+        applyTheme();
         saveSettings();
     }
 
     function changeFontFamily(fam: string) {
         settings.fontFamily = fam as typeof settings.fontFamily;
-        applyFontFamily();
+        applyTheme();
         saveSettings();
     }
 
@@ -332,7 +341,7 @@
         const idx = LINE_HEIGHTS.indexOf(settings.lineHeight);
         const nextIdx = Math.max(0, Math.min(LINE_HEIGHTS.length - 1, idx + delta));
         settings.lineHeight = LINE_HEIGHTS[nextIdx];
-        applyTypography();
+        applyTheme();
         saveSettings();
     }
 
@@ -549,11 +558,26 @@
     }
     function registerAllThemes() {
         if (!rendition) return;
+        const family = FONT_FAMILIES[settings.fontFamily];
         for (const [name, t] of Object.entries(THEMES)) {
+            const fg = `${t.fg} !important`;
+            const text = { color: fg, "font-family": family };
             rendition.themes.register(name, {
-                body: themeBodyRules(t),
-                p: { color: `${t.fg} !important`, "line-height": String(settings.lineHeight) },
-                a: { color: `${t.fg} !important` },
+                body: { ...themeBodyRules(t), "font-family": family, "font-size": `${settings.fontSize}%` },
+                "*": { color: fg },
+                p: { ...text, "line-height": String(settings.lineHeight) },
+                div: { "font-family": family },
+                li: text,
+                blockquote: text,
+                td: text,
+                th: text,
+                h1: text,
+                h2: text,
+                h3: text,
+                h4: text,
+                h5: text,
+                h6: text,
+                a: text,
             });
         }
     }
@@ -568,13 +592,16 @@
     function applyFontFamily() {
         rendition?.themes.font(FONT_FAMILIES[settings.fontFamily]);
     }
-    function applyTypography() {
+    // Every setting change reapplies the whole stack: re-registering bakes
+    // the current size/family/line-height into the theme stylesheet and
+    // reselecting forces it into already-rendered sections (a plain
+    // themes.select() early-returns when the name is unchanged).
+    function applyTheme() {
+        if (!rendition) return;
         registerAllThemes();
         reselectTheme();
-    }
-    function applyTheme() {
-        rendition?.themes.select(effectiveTheme());
-        // Update the viewer background to match
+        applyFontSize();
+        applyFontFamily();
         const t = THEMES[effectiveTheme()];
         if (viewer) viewer.style.background = t.bg;
     }
@@ -824,6 +851,32 @@
                     });
                     candidate.on("keydown", onKey);
                     try { candidate.hooks.content.register(() => note("rendition-content")); } catch {}
+                    // Declare the app fonts inside every book iframe,
+                    // otherwise chosen families silently fall back.
+                    try {
+                        candidate.hooks.content.register((contents: any) => {
+                            const faces: [string, string, string, string][] = [
+                                ["library-fonts-plex-400", "'IBM Plex Serif'", plexSerif400Url, "400"],
+                                ["library-fonts-plex-400-italic", "'IBM Plex Serif'", plexSerif400ItalicUrl, "400 italic"],
+                                ["library-fonts-plex-500", "'IBM Plex Serif'", plexSerif500Url, "500"],
+                                ["library-fonts-plex-600", "'IBM Plex Serif'", plexSerif600Url, "600"],
+                                ["library-fonts-inter-400", "Inter", inter400Url, "400"],
+                                ["library-fonts-inter-500", "Inter", inter500Url, "500"],
+                                ["library-fonts-inter-600", "Inter", inter600Url, "600"],
+                            ];
+                            for (const [key, family, url, weight] of faces) {
+                                const [w, style = "normal"] = weight.split(" ");
+                                contents.appendStylesheet(key, {
+                                    "@font-face": {
+                                        "font-family": family,
+                                        src: `url(${url}) format('woff2')`,
+                                        "font-weight": w,
+                                        "font-style": style,
+                                    },
+                                }).catch(() => {});
+                            }
+                        });
+                    } catch {}
                     return candidate;
                 },
                 display: async (candidate, method) => {
@@ -858,10 +911,8 @@
             wakeChrome();
             requestAnimationFrame(() => profile?.stage("reader frame ready"));
 
-            // Apply font settings after display
-            applyFontSize();
-            applyFontFamily();
-            applyTypography();
+            // Apply typography settings after display
+            applyTheme();
 
             // Set viewer background
             const t = THEMES[effectiveTheme()];
