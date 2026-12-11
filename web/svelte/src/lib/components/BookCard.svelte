@@ -1,6 +1,7 @@
 <script lang="ts">
   import { highlight, typeIcon } from '$lib/utils';
   import { warmEpubOnIntent } from '$lib/epubCache';
+  import { warmPdfOnIntent } from '$lib/pdfWarm';
   import { reducedMotion } from '$lib/motion';
   import type { Item } from '$lib/api';
 
@@ -43,6 +44,10 @@
     tiltX = py * -11;
     glareX = (px + 0.5) * 100;
   }
+  function onIntent() {
+    warmEpubOnIntent(item);
+    warmPdfOnIntent(item);
+  }
   function onTiltLeave() {
     tiltX = 0;
     tiltY = 0;
@@ -64,7 +69,7 @@
       <input type="checkbox" aria-label={`Select ${item.title}`} checked={isBulkSelected} onchange={() => onToggleBulk?.(item)} />
     </label>
   {/if}
-  <button data-item-id={item.id} class="block w-full text-left" aria-pressed={isSelected} onclick={() => onClick(item)}>
+  <button data-item-id={item.id} class="block w-full text-left" aria-pressed={isSelected} onpointerenter={onIntent} onfocus={onIntent} onclick={() => onClick(item)}>
     <div class="cover-stage relative mx-auto aspect-[2/3] w-[86%]" aria-hidden="true">
       <div class="cover-3d absolute inset-0 rounded-md" style:--cover-color={coverColor}>
         {#if supportsThumbnail && !thumbnailFailed}
@@ -93,7 +98,7 @@
   </button>
   {#if supportsThumbnail && onRead}
     <button class="read-action mt-2 flex min-h-8 w-full items-center justify-between gap-1 px-1 text-left text-xs font-medium"
-      onpointerenter={() => warmEpubOnIntent(item)} onfocus={() => warmEpubOnIntent(item)}
+      onpointerenter={onIntent} onfocus={onIntent}
       onclick={() => { warmEpubOnIntent(item); onRead?.(item); }}>
       <span>{isReading ? 'Continue reading' : 'Read book'}</span>
       <span class="read-arrow" aria-hidden={!isReading}>{isReading ? `${progressPercent}%` : '↗'}</span>

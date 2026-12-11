@@ -9,6 +9,7 @@
   import { queryClient } from '$lib/queryClient';
   import { finishNavigationTrace, markPerformanceWorkflow, setPerformanceRecording, startNavigationTrace, startPerformanceObservers } from '$lib/performanceTrace';
   import { diagnosticsState } from '$lib/features.svelte';
+  import { preloadEpubModule } from '$lib/epubCache';
 
   let { children } = $props();
 
@@ -40,6 +41,14 @@
       }
     };
     syncDiagnostics();
+    // Fetch the epub.js bundle during idle time so opening a book only
+    // pays archive parsing, not module download and evaluation.
+    const idleCallback = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback?.bind(window);
+    if (idleCallback) {
+      idleCallback(() => preloadEpubModule(), { timeout: 4000 });
+    } else {
+      window.setTimeout(() => preloadEpubModule(), 1500);
+    }
     window.addEventListener('library-diagnostics-change', syncDiagnostics);
     return () => window.removeEventListener('library-diagnostics-change', syncDiagnostics);
   });

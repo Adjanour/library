@@ -43,6 +43,21 @@
     let showPanel = $state<"contents" | "bookmarks" | "search" | "highlights" | null>(null);
     let navigating = $state(false);
     let focusMode = $state(false);
+
+    // Chrome fades out while reading and returns on any pointer move or
+    // focus landing in the toolbar. Panels and settings keep it visible.
+    let chromeHidden = $state(false);
+    let chromeTimer: ReturnType<typeof setTimeout> | undefined;
+    function wakeChrome() {
+        chromeHidden = false;
+        if (chromeTimer) clearTimeout(chromeTimer);
+        chromeTimer = setTimeout(() => {
+            if (!showSettings && !showPanel) chromeHidden = true;
+        }, 2600);
+    }
+    function onReaderPointerMove(event: PointerEvent) {
+        if (event.pointerType === "mouse") wakeChrome();
+    }
     let contents = $state<{ label: string; href: string; depth: number }[]>([]);
     let currentHref = $state("");
     let contentsButton = $state<HTMLButtonElement>();
@@ -265,6 +280,11 @@
         dark: { bg: "#1e1e1e", fg: "#d4d4d4" },
         black: { bg: "#090909", fg: "#e2e2e2" },
     };
+
+    function effectiveTheme(): "light" | "sepia" | "dark" | "black" {
+        if (settings.theme !== "auto") return settings.theme;
+        return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    }
 
     let settings = $state({ ...DEFAULT_READER_PREFERENCES });
 
@@ -540,7 +560,7 @@
     function reselectTheme() {
         if (!rendition) return;
         rendition.themes.select(null);
-        rendition.themes.select(settings.theme);
+        rendition.themes.select(effectiveTheme());
     }
     function applyFontSize() {
         rendition?.themes.fontSize(`${settings.fontSize}%`);
@@ -553,9 +573,9 @@
         reselectTheme();
     }
     function applyTheme() {
-        rendition?.themes.select(settings.theme);
+        rendition?.themes.select(effectiveTheme());
         // Update the viewer background to match
-        const t = THEMES[settings.theme];
+        const t = THEMES[effectiveTheme()];
         if (viewer) viewer.style.background = t.bg;
     }
     async function applyReadingLayout() {
@@ -579,20 +599,44 @@
     }
 
     // ── Navigation ───────────────────────────────────────────────────────
-    async function next() {
+    // Page turns must never fail silently: some spine items (fixed-layout
+    // covers under a two-page spread) no-op inside rendition.next(), and a
+    // hung turn would wedge `navigating` forever. Race a timeout, detect
+    // the no-op by CFI, and fall back to displaying the adjacent section.
+    async function advance(delta: 1 | -1) {
         if (!rendition || navigating) return;
         navigating = true;
+        const beforeCfi = currentCfi;
         try {
-            await rendition.next();
+            await Promise.race([
+                delta > 0 ? rendition.next() : rendition.prev(),
+                new Promise<never>((_, reject) =>
+                    setTimeout(() => reject(new Error("Page turn timed out")), 8000),
+                ),
+            ]);
+            if (beforeCfi && currentCfi === beforeCfi) {
+                const section = book?.sections?.get?.(currentHref || 0);
+                const size = book?.sections?.size ?? 0;
+                if (section && size > 0) {
+                    const target = ((section.index + delta) % size + size) % size;
+                    await rendition.display(target);
+                }
+            }
+        } catch {
+            readerMessage = "Could not turn the page. Try the contents panel.";
         } finally {
             navigating = false;
         }
     }
-    async function prev() {
-        if (!rendition || navigating) return;
+    async function next() { return advance(1); }
+    async function prev() { return advance(-1); }
+    async function gotoSectionIndex(index: number) {
+        if (!rendition || navigating || !book?.sections?.size) return;
         navigating = true;
         try {
-            await rendition.prev();
+            await rendition.display(Math.max(0, Math.min(index, book.sections.size - 1)));
+        } catch {
+            readerMessage = "Could not open this location.";
         } finally {
             navigating = false;
         }
@@ -614,10 +658,19 @@
             }
             return;
         }
-        if (!ready || (e.target as Element | null)?.closest?.("input, select, textarea, [contenteditable], button, a")) return;
+        if (!ready || (e.target as Element | null)?.closest?.("input, select, textarea, [contenteditable]")) return;
         switch (e.key.toLowerCase()) {
-            case "arrowright": e.preventDefault(); void next(); break;
-            case "arrowleft": e.preventDefault(); void prev(); break;
+            case "arrowright":
+            case "pagedown": e.preventDefault(); void next(); break;
+            case "arrowleft":
+            case "pageup": e.preventDefault(); void prev(); break;
+            case " ":
+                // Space turns the page unless a button/link has focus, where
+                // it keeps its native activation behaviour.
+                if ((e.target as Element | null)?.closest?.("button, a")) return;
+                e.preventDefault(); void next(); break;
+            case "home": e.preventDefault(); if (!e.repeat) void gotoSectionIndex(0); break;
+            case "end": e.preventDefault(); if (!e.repeat) void gotoSectionIndex(Number.MAX_SAFE_INTEGER); break;
             case "b": if (!e.repeat) void toggleBookmark(); break;
             case "t": if (!e.repeat) togglePanel("contents"); break;
             case "f": if (!e.repeat) toggleFocusMode(); break;
@@ -632,6 +685,12 @@
         const profile = isPdf ? null : startPerformanceJourney("epub");
         profile?.stage("mounted");
         window.addEventListener("keydown", onKey);
+        // Saved position loads in parallel with settings and the archive
+        // open below, instead of serially after the spine is ready.
+        const positionPromise = queryClient
+            .fetchQuery(runtimeQueries.readingProgress(item.id))
+            .then((saved) => saved?.location || "")
+            .catch(() => "");
         await loadSettings();
         profile?.stage("reader state ready");
         report("reader-mounted", {
@@ -701,8 +760,7 @@
             if (!firstSection) throw new Error("This EPUB has no readable chapters.");
             let rawSaved = "";
             try { rawSaved = localStorage.getItem(`library:epub-position:${item.id}`) || ""; } catch {}
-            let serverLocation = "";
-            try { serverLocation = (await queryClient.fetchQuery(runtimeQueries.readingProgress(item.id))).location || ""; } catch {}
+            const serverLocation = await positionPromise;
             profile?.stage("position restored");
             // Only well-formed CFIs are worth attempting; anything else goes
             // straight to the first page instead of erroring or hanging.
@@ -733,7 +791,7 @@
                     });
                     rendition = candidate;
                     registerAllThemes();
-                    candidate.themes.select(settings.theme);
+                    candidate.themes.select(effectiveTheme());
                     candidate.on("relocated", (location: any) => {
                         if (!mounted || rendition !== candidate) return;
                         note("relocated");
@@ -797,6 +855,7 @@
             if (!mounted) return;
             ready = true;
             loading = false;
+            wakeChrome();
             requestAnimationFrame(() => profile?.stage("reader frame ready"));
 
             // Apply font settings after display
@@ -805,7 +864,7 @@
             applyTypography();
 
             // Set viewer background
-            const t = THEMES[settings.theme];
+            const t = THEMES[effectiveTheme()];
             viewer.style.background = t.bg;
 
         } catch (e) {
@@ -832,6 +891,7 @@
 
     onDestroy(() => {
         mounted = false;
+        if (chromeTimer) clearTimeout(chromeTimer);
         window.removeEventListener("keydown", onKey);
         if (heartbeatTimer) clearInterval(heartbeatTimer);
         if (heartbeatHandler) document.removeEventListener("visibilitychange", heartbeatHandler);
@@ -850,10 +910,12 @@
     });
 </script>
 
-<div class="fixed inset-0 bg-surface-0 z-40 flex flex-col" role="dialog" aria-label={isPdf ? "PDF reader" : "EPUB reader"}>
+<!-- svelte-ignore a11y_no_static_element_interactions -- pointer movement only wakes the chrome; it activates nothing -->
+<div class="fixed inset-0 bg-surface-0 z-40 flex flex-col" role="dialog" tabindex="-1" aria-label={isPdf ? "PDF reader" : "EPUB reader"} onpointermove={onReaderPointerMove} onfocusin={wakeChrome}>
     {#if !focusMode}
     <!-- Reader header -->
-    <div class="reader-controls flex flex-wrap items-center gap-1 px-2 py-2 border-b border-border bg-surface-1 shrink-0 sm:gap-2 sm:px-4">
+    <div class="relative shrink-0">
+    <div class="reader-controls relative flex flex-wrap items-center gap-1 px-2 py-2 border-b border-border bg-surface-1 shrink-0 transition-opacity duration-300 sm:gap-2 sm:px-4" class:opacity-0={chromeHidden} class:pointer-events-none={chromeHidden}>
         <button class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0" title="Close (Esc)" aria-label="Close reader" onclick={onClose}>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"
                 ><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
@@ -914,6 +976,7 @@
             title="Settings"
             aria-label="Reader settings"
             aria-expanded={showSettings}
+            aria-controls="reader-settings-panel"
             disabled={!ready}
             onclick={() => { showPanel = null; showSettings = !showSettings; }}
         >
@@ -945,7 +1008,7 @@
 
     <!-- Settings panel (collapsible) -->
     {#if showSettings}
-        <div class="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5 border-b border-border bg-surface-1 shrink-0 text-xs">
+        <div id="reader-settings-panel" role="dialog" aria-label="Reader settings" style="transform-origin: top right" class="ui-popover absolute end-4 top-full z-40 mt-2 flex max-h-[min(70vh,34rem)] w-[min(94vw,46rem)] flex-wrap items-start gap-x-5 gap-y-2 overflow-y-auto rounded-2xl border border-border bg-surface-1/95 p-4 text-xs shadow-raised backdrop-blur">
             <!-- Font size -->
             <div class="flex items-center gap-1.5">
                 <span class="ui-label text-text-muted">Font</span>
@@ -1035,6 +1098,7 @@
             </div>
         </div>
     {/if}
+    </div>
 
     <!-- Progress bar -->
     {#if ready}

@@ -25,6 +25,11 @@ const entries = new BoundedLru<number, WarmEntry>(MAX_CACHED_EPUBS, (_itemId, en
     disposeEntry(entry);
 });
 
+/** Fetch the epub.js bundle during idle time so the first warm-up only pays archive parsing. */
+export function preloadEpubModule(): void {
+    void loadModule().catch(() => {});
+}
+
 function loadModule() {
     // @ts-expect-error The package's browser bundle lacks a declaration file.
     modulePromise ??= import("@intity/epub-js/dist/public/epub.js").then((module) => module.default);

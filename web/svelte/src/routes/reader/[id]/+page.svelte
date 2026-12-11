@@ -41,7 +41,13 @@
 </script>
 
 {#if loading}
-  <div class="flex min-h-screen items-center justify-center bg-surface-0 text-sm text-text-secondary">Opening reader…</div>
+  <div class="flex min-h-screen items-center justify-center bg-surface-0 px-6">
+    <div class="w-full max-w-sm" aria-busy="true" inert aria-hidden="true">
+      <div class="mx-auto aspect-[3/4] max-h-[50vh] w-auto animate-pulse rounded-md bg-surface-2"></div>
+      <div class="mx-auto mt-4 h-3 w-40 animate-pulse rounded bg-surface-2"></div>
+    </div>
+    <p class="sr-only" role="status">Opening reader</p>
+  </div>
 {:else if error}
   <div class="min-h-screen bg-surface-0 p-6"><EmptyState title="Reader could not open" message={error} actionLabel="Back to library" actionHref="/library" /></div>
 {:else if item}

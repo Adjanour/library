@@ -142,7 +142,7 @@ export const ReaderPreferencesSchema = z.object({
   contentWidth: z.number().refine((value) =>
     [560, 640, 720, 840, 960].includes(value)
   ),
-  theme: z.enum(["light", "sepia", "dark", "black"]),
+  theme: z.enum(["auto", "light", "sepia", "dark", "black"]),
   spread: z.enum(["none", "both"]),
   flow: z.enum(["paginated", "scrolled"]),
   pdfZoom: z.number().refine((value) =>

@@ -8,6 +8,7 @@
     import { startPerformanceJourney, recordPerformanceTrace, markPerformanceWorkflow } from "$lib/performanceTrace";
     import { DEFAULT_READER_PREFERENCES, loadReaderPreferences } from "$lib/readerPreferences";
     import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+    import { warmPdfEngine } from "$lib/pdfWarm";
 
     let {
         item,
@@ -45,6 +46,18 @@
     let panelCloseButton = $state<HTMLButtonElement>();
     let outline = $state<{ title: string; dest: any; depth: number }[]>([]);
     let bookmarks = $state<{ id: number; location: string; label: string; percent: number }[]>([]);
+    let chromeHidden = $state(false);
+    let chromeTimer: ReturnType<typeof setTimeout> | undefined;
+    function wakeChrome() {
+        chromeHidden = false;
+        if (chromeTimer) clearTimeout(chromeTimer);
+        chromeTimer = setTimeout(() => {
+            if (!panel && !showSearch) chromeHidden = true;
+        }, 2600);
+    }
+    function onReaderPointerMove(event: PointerEvent) {
+        if (event.pointerType === "mouse") wakeChrome();
+    }
 
     let mounted = true;
     let pdfjs: any = null;
@@ -269,10 +282,17 @@
             else onClose();
             return;
         }
-        if (loading || error || (e.target as Element | null)?.closest?.("input, select, textarea, [contenteditable], button, a")) return;
+        if (loading || error || (e.target as Element | null)?.closest?.("input, select, textarea, [contenteditable]")) return;
         switch (e.key.toLowerCase()) {
-            case "arrowright": e.preventDefault(); nextPage(); break;
-            case "arrowleft": e.preventDefault(); prevPage(); break;
+            case "arrowright":
+            case "pagedown": e.preventDefault(); nextPage(); break;
+            case "arrowleft":
+            case "pageup": e.preventDefault(); prevPage(); break;
+            case " ":
+                if ((e.target as Element | null)?.closest?.("button, a")) return;
+                e.preventDefault(); nextPage(); break;
+            case "home": e.preventDefault(); goToPage(1); break;
+            case "end": e.preventDefault(); goToPage(totalPages || 1); break;
             case "+":
             case "=": e.preventDefault(); zoomIn(); break;
             case "-": e.preventDefault(); zoomOut(); break;
@@ -292,15 +312,7 @@
             queryClient.fetchQuery(runtimeQueries.readingProgress(item.id)).catch(() => null),
         ]);
         try {
-            const pdfjsLib = await import("pdfjs-dist");
-            // pdf_viewer.mjs is a webpack bundle that reads its pdf.js
-            // symbols from `globalThis.pdfjsLib`, so it must be set before
-            // the viewer module is evaluated.
-            (globalThis as any).pdfjsLib = pdfjsLib;
-            const [viewerLib] = await Promise.all([
-                import("pdfjs-dist/web/pdf_viewer.mjs"),
-                import("pdfjs-dist/web/pdf_viewer.css"),
-            ]);
+            const { pdfjs: pdfjsLib, viewer: viewerLib } = await warmPdfEngine();
             profile.stage("PDF engine ready");
             const [savedBookmarks, appSettings, savedProgress] = await readerState;
             if (!mounted || !container || !viewerEl) return;
@@ -349,6 +361,7 @@
                     pdfViewer.currentPageNumber = pendingStartPage;
                 }
                 loading = false;
+                wakeChrome();
                 onReady?.(totalPages);
                 queueProgressSync();
                 profile.stage("pages initialized");
@@ -454,6 +467,7 @@
 
     onDestroy(() => {
         mounted = false;
+        if (chromeTimer) clearTimeout(chromeTimer);
         window.removeEventListener("keydown", onKey);
         resizeObserver?.disconnect();
         if (progressTimer) {
@@ -475,9 +489,10 @@
     });
 </script>
 
-<div class="flex flex-col h-full min-h-0 bg-surface-0">
+<!-- svelte-ignore a11y_no_static_element_interactions -- pointer movement only wakes the chrome; it activates nothing -->
+<div class="flex flex-col h-full min-h-0 bg-surface-0" onpointermove={onReaderPointerMove} onfocusin={wakeChrome}>
     <!-- PDF toolbar -->
-    <div class="pdf-controls flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border bg-surface-1 shrink-0 text-xs">
+    <div class="pdf-controls flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border bg-surface-1 shrink-0 text-xs transition-opacity duration-300" class:opacity-0={chromeHidden && !panel && !showSearch} class:pointer-events-none={chromeHidden && !panel && !showSearch}>
         <button
             class="p-1.5 rounded hover:bg-surface-3 transition-colors disabled:opacity-30"
             title="Previous page (←)"

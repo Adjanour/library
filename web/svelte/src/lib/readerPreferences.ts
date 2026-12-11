@@ -11,7 +11,7 @@ export type ReaderPreferences = {
   fontFamily: "default" | "serif" | "sans" | "mono";
   lineHeight: number;
   contentWidth: number;
-  theme: "light" | "sepia" | "dark" | "black";
+  theme: "auto" | "light" | "sepia" | "dark" | "black";
   spread: "none" | "both";
   flow: "paginated" | "scrolled";
   pdfZoom: number;
@@ -22,7 +22,7 @@ export const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
   fontFamily: "default",
   lineHeight: 1.65,
   contentWidth: 720,
-  theme: "light",
+  theme: "auto",
   spread: "none",
   flow: "paginated",
   pdfZoom: 120,
@@ -35,7 +35,7 @@ function allowed(value: number, values: readonly number[], fallback: number) {
 export function normalizeReaderPreferences(value: unknown): ReaderPreferences {
   const raw = value && typeof value === "object" ? value as Partial<ReaderPreferences> : {};
   const fontFamilies = ["default", "serif", "sans", "mono"];
-  const themes = ["light", "sepia", "dark", "black"];
+  const themes = ["auto", "light", "sepia", "dark", "black"];
   return {
     fontSize: allowed(Number(raw.fontSize), FONT_SIZES, DEFAULT_READER_PREFERENCES.fontSize),
     fontFamily: fontFamilies.includes(String(raw.fontFamily))
