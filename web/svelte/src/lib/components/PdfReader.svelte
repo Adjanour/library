@@ -68,19 +68,131 @@
         if (portalTimer) clearTimeout(portalTimer);
         portalTimer = setTimeout(() => { portal = null; }, 180);
     }
+    // Internal links in most PDFs are named destinations (#fn-1,
+    // #chapter.3, ...), not #page=N hrefs. pdf.js drops destinations
+    // whose page reference is null (common in hyperref PDFs), so the
+    // catalog lookup often misses: fall back to suffixed-name prefix
+    // matches in the destination map, then to outline headings whose
+    // leading number matches the destination name (subsection.1.2.1
+    // -> the "1.2.1 ..." outline entry).
+    let destMapPromise: Promise<Record<string, any> | null> | null = null;
+    const destPageCache = new Map<string, number | null>();
+    async function destToPage(dest: any): Promise<number | null> {
+        if (!pdfDoc || !dest) return null;
+        if (typeof dest === 'string') return resolveNamedDestination(dest);
+        if (!Array.isArray(dest)) return null;
+        const ref = dest[0];
+        if (typeof ref === 'number') return ref + 1;
+        if (ref && typeof ref === 'object') {
+            const cached = pdfDoc.cachedPageNumber?.(ref);
+            if (cached) return cached;
+            try { return (await pdfDoc.getPageIndex(ref)) + 1; } catch { return null; }
+        }
+        return null;
+    }
+    const resolvingDests = new Set<string>();
+    async function resolveNamedDestination(name: string): Promise<number | null> {
+        if (!pdfDoc) return null;
+        if (destPageCache.has(name)) return destPageCache.get(name) ?? null;
+        if (resolvingDests.has(name)) return null;
+        resolvingDests.add(name);
+        let result: number | null = null;
+        try { result = await resolveNamedDestinationUncached(name); }
+        finally { resolvingDests.delete(name); }
+        destPageCache.set(name, result);
+        return result;
+    }
+    async function resolveNamedDestinationUncached(name: string): Promise<number | null> {
+        destMapPromise ??= pdfDoc.getDestinations().catch(() => null);
+        const map = await destMapPromise;
+        const direct = map?.[name] ?? (pdfDoc.getDestination ? await pdfDoc.getDestination(name).catch(() => null) : null);
+        const directPage = await destToPage(direct);
+        if (directPage) return directPage;
+        if (map) {
+            // Suffixed variants (subsection.21.4.2.0k for subsection.21.4.2):
+            // every variant anchors on the same page as the plain name.
+            const base = name.replace(/\.[A-Za-z0-9]{2}$/, '');
+            for (const candidate of [name, base]) {
+                const key = Object.keys(map).find((k) => k.startsWith(`${candidate}.`));
+                if (key) {
+                    const page = await destToPage(map[key]);
+                    if (page) return page;
+                }
+            }
+        }
+        // Outline fallback: match the dotted number in the name against
+        // heading titles ("1.2.1 What Is an Operating System?").
+        const numMatch = /^(?:chapter|section|subsection|subsubsection|paragraph|subparagraph|part|appendix)\.(\d+(?:\.\d+)*)/.exec(name);
+        if (numMatch) {
+            if (outline.length === 0) {
+                try { outline = flattenOutline(await pdfDoc.getOutline(), 0, []); } catch {}
+            }
+            const num = numMatch[1];
+            const entry = outline.find((o) => {
+                const title = o.title.trim();
+                return title.startsWith(`${num} `) || title.startsWith(`${num} `) || title === num ||
+                    new RegExp(`^Chapter\\s+${num.replaceAll('.', '\\.')}\\b`, 'i').test(title);
+            });
+            if (entry) {
+                const page = await destToPage(entry.dest);
+                if (page) return page;
+            }
+        }
+        return null;
+    }
+
+    // Geometric hit-test: glyphs under the cursor belong to the text
+    // layer, a sibling of the annotation <a> elements, so closest('a')
+    // misses whenever a text span wins the hit test. Test the point
+    // against anchor rects in the hovered page instead, with a small
+    // tolerance, and report the specific line rect under the cursor.
+    function findAnchorAt(clientX: number, clientY: number, target: Element | null): { anchor: HTMLAnchorElement; rect: DOMRect } | null {
+        const direct = target?.closest?.('a') as HTMLAnchorElement | null;
+        const scope = (direct ?? target?.closest?.('.page') ?? viewerEl) as Element | null;
+        if (!scope) return null;
+        const anchors = direct ? [direct] : [...scope.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')];
+        for (const anchor of anchors) {
+            const rects = anchor.getClientRects();
+            for (const rect of rects) {
+                if (clientX >= rect.left - 3 && clientX <= rect.right + 3 && clientY >= rect.top - 3 && clientY <= rect.bottom + 3) {
+                    return { anchor, rect };
+                }
+            }
+            if (rects.length === 0) {
+                const rect = anchor.getBoundingClientRect();
+                if (clientX >= rect.left - 3 && clientX <= rect.right + 3 && clientY >= rect.top - 3 && clientY <= rect.bottom + 3) {
+                    return { anchor, rect };
+                }
+            }
+        }
+        return null;
+    }
+
+    let portalAnchor: HTMLAnchorElement | null = null;
     async function onPortalHover(event: MouseEvent) {
-        const anchor = (event.target as Element | null)?.closest?.('a') as HTMLAnchorElement | null;
-        const match = /#page=(\d+)/.exec(anchor?.getAttribute('href') || '');
-        if (!anchor || !match || !pdfDoc) { schedulePortalHide(); return; }
-        const targetPage = parseInt(match[1], 10);
-        if (!targetPage || targetPage === currentPage) { schedulePortalHide(); return; }
+        if (!pdfDoc || loading) return;
+        const hit = findAnchorAt(event.clientX, event.clientY, event.target as Element | null);
+        if (!hit) { portalAnchor = null; schedulePortalHide(); return; }
+        const href = hit.anchor.getAttribute('href') || '';
+        if (!href.startsWith('#')) { portalAnchor = null; schedulePortalHide(); return; }
+        let targetPage: number | null = null;
+        const pageMatch = /#page=(\d+)/.exec(href);
+        if (pageMatch) targetPage = parseInt(pageMatch[1], 10);
+        else {
+            try { targetPage = await resolveNamedDestination(decodeURIComponent(href.slice(1))); }
+            catch { targetPage = null; }
+        }
+        if (!targetPage || targetPage === currentPage) { portalAnchor = hit.anchor; schedulePortalHide(); return; }
         if (portalTimer) clearTimeout(portalTimer);
-        const rect = anchor.getBoundingClientRect();
-        const x = Math.max(8, Math.min(rect.left, window.innerWidth - 256));
-        const y = Math.min(rect.bottom + 8, window.innerHeight - 340);
-        portal = portal?.page === targetPage
-            ? { ...portal, x, y }
-            : { x, y, page: targetPage, url: portalCache.get(targetPage) ?? '' };
+        portalAnchor = hit.anchor;
+        // Anchor below the line actually hovered (not the multi-line
+        // union rect, not the cursor), flipping above when space runs out.
+        const PORTAL_W = 240, PORTAL_H = 330;
+        const x = Math.max(8, Math.min(hit.rect.left, window.innerWidth - PORTAL_W - 8));
+        let y = hit.rect.bottom + 10;
+        if (y + PORTAL_H > window.innerHeight - 8) y = Math.max(8, hit.rect.top - PORTAL_H - 10);
+        const samePage = portal?.page === targetPage;
+        portal = { x, y, page: targetPage, url: portalCache.get(targetPage) ?? (samePage ? portal?.url ?? '' : '') };
         if (!portalCache.has(targetPage)) {
             try {
                 const target = await pdfDoc.getPage(targetPage);
@@ -91,7 +203,7 @@
                 await target.render({ canvasContext: canvas.getContext('2d')!, viewport }).promise;
                 const url = canvas.toDataURL('image/png');
                 portalCache.set(targetPage, url);
-                if (portal?.page === targetPage) portal = { ...portal, url };
+                if (portal?.page === targetPage && portalAnchor === hit.anchor) portal = { ...portal, url };
             } catch {}
         }
     }
@@ -560,7 +672,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -- pointer movement only wakes the chrome; it activates nothing -->
-<div class="flex flex-col h-full min-h-0 bg-surface-0" onpointermove={onReaderPointerMove} onfocusin={wakeChrome} onmouseover={onPortalHover} onmouseleave={schedulePortalHide}>
+<div class="flex flex-col h-full min-h-0 bg-surface-0" onpointermove={onReaderPointerMove} onfocusin={wakeChrome} onmousemove={onPortalHover} onmouseleave={schedulePortalHide}>
     <!-- PDF toolbar -->
     <div class="pdf-controls flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border bg-surface-1 shrink-0 text-xs transition-opacity duration-300" class:opacity-0={chromeHidden && !panel && !showSearch} class:pointer-events-none={chromeHidden && !panel && !showSearch}>
         <button
