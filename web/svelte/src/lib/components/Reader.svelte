@@ -303,6 +303,42 @@
         return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     }
 
+    // Chapter labels: prefer the table-of-contents title for the current
+    // spine file, then the section's own heading, and only then a
+    // prettified filename ("chapter-04" -> "Chapter 04") — never the raw
+    // spine id ("chapter004").
+    function cleanLabel(text: string) {
+        return text.replace(/\s+/g, " ").trim();
+    }
+    function decodeHref(href: string) {
+        try { return decodeURIComponent(href); } catch { return href; }
+    }
+    function tocLabelForHref(hrefRaw: string): string {
+        const href = decodeHref(hrefRaw.split("#")[0] || "");
+        if (!href) return "";
+        const base = href.split("/").pop() ?? "";
+        const entry =
+            contents.find((e) => decodeHref(e.href.split("#")[0] || "").endsWith(href)) ??
+            contents.find((e) => (decodeHref(e.href.split("#")[0] || "").split("/").pop() ?? "") === base);
+        return entry ? cleanLabel(entry.label) : "";
+    }
+    function prettifyFileLabel(hrefRaw: string): string {
+        const base = decodeHref(hrefRaw.split("#")[0] || "").split("/").pop() ?? "";
+        const stem = base.replace(/\.(xhtml?|html?)$/i, "").replace(/[-_]+/g, " ").trim();
+        if (!stem) return "";
+        return stem.replace(/\b\w/g, (c) => c.toUpperCase());
+    }
+    function headingLabelFromDoc(doc: any): string {
+        try {
+            const headings = doc?.querySelectorAll?.("h1, h2, h3, [role='doc-chapter']") ?? [];
+            for (const heading of headings) {
+                const text = cleanLabel(heading.textContent || "");
+                if (text.length >= 3 && text.length <= 140) return text;
+            }
+        } catch {}
+        return "";
+    }
+
     let settings = $state({ ...DEFAULT_READER_PREFERENCES });
 
     // Load saved settings once on mount (NOT in $effect — that would
@@ -869,7 +905,19 @@
                         if (currentCfi !== nextCfi) pendingHighlight = null;
                         currentCfi = nextCfi;
                         currentHref = start.href?.split("#")[0] || "";
-                        currentChapter = location?.start?.href?.split("#")[0]?.split("/").pop()?.replace(/\.(xhtml|html?)$/i, "") || "";
+                        currentChapter = tocLabelForHref(currentHref);
+                        if (!currentChapter) {
+                            const hrefForFallback = currentHref;
+                            const loadedDoc = (section as any)?.document;
+                            currentChapter = headingLabelFromDoc(loadedDoc) || prettifyFileLabel(currentHref);
+                            if (!headingLabelFromDoc(loadedDoc) && section?.load) {
+                                section.load().then((doc: any) => {
+                                    if (!mounted || rendition !== candidate || currentHref !== hrefForFallback) return;
+                                    const heading = headingLabelFromDoc(doc);
+                                    if (heading) currentChapter = heading;
+                                }).catch(() => {});
+                            }
+                        }
                         queueProgressSync();
                     });
                     candidate.on("rendered", () => {
@@ -944,6 +992,10 @@
             book.loaded.navigation.then(() => {
                 if (!mounted) return;
                 contents = flattenContents(book.navigation?.toc || []);
+                // Upgrade a filename/heading fallback to the TOC title now
+                // that the navigation document has arrived.
+                const tocLabel = tocLabelForHref(currentHref);
+                if (tocLabel) currentChapter = tocLabel;
             }).catch(() => {});
             if (!mounted) return;
             ready = true;

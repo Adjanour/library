@@ -19,6 +19,7 @@
   } = $props();
   let thumbnailFailed = $state(false);
   let supportsThumbnail = $derived(/\.(epub|pdf)$/i.test(item.filename));
+  let isPdf = $derived(/\.pdf$/i.test(item.filename));
   const coverColors = ['#303d65', '#385854', '#6c414d', '#715134', '#494065'];
   let coverColor = $derived(coverColors[item.id % coverColors.length]);
   let format = $derived(item.filename.split('.').pop()?.toUpperCase() || item.type);
@@ -71,7 +72,7 @@
   {/if}
   <button data-item-id={item.id} class="block w-full text-left" aria-pressed={isSelected} onpointerenter={onIntent} onfocus={onIntent} onclick={() => onClick(item)}>
     <div class="cover-stage relative mx-auto aspect-[2/3] w-[86%]" aria-hidden="true">
-      <div class="cover-3d absolute inset-0 rounded-md" style:--cover-color={coverColor}>
+      <div class="cover-3d absolute inset-0 rounded-md" class:paper-cover={isPdf} style:--cover-color={coverColor}>
         {#if supportsThumbnail && !thumbnailFailed}
           <img src={`/api/thumbnail/${item.id}`} alt="" loading="lazy" decoding="async"
             class="h-full w-full object-contain" onerror={() => (thumbnailFailed = true)} />
@@ -184,6 +185,10 @@
   .book-cover {
     background: linear-gradient(90deg, rgb(0 0 0 / 25%) 0 5%, transparent 9%), var(--cover-color);
   }
+  /* Paper first-page thumbnails are letterboxed inside the 2:3 stage;
+     a paper-toned backing makes the sheet read as one surface instead
+     of a white page floating between black bars. */
+  .paper-cover { background: #f7f5f0; }
   .cover-title { font: 400 0.85rem/1.2 "IBM Plex Serif", Georgia, serif; }
   .book-title { min-height: 2lh; }
   .read-action { color: var(--text-secondary); }

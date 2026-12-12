@@ -100,7 +100,7 @@
     {/if}
   </nav>
 
-  <div class="min-w-0">
+  <div class="min-w-0 max-w-3xl">
     {#if section === 'general'}
       <h2 class="text-base font-medium">General</h2>
       <div class="mt-4"><GeneralSettings /></div>

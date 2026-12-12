@@ -714,9 +714,8 @@
 
 
         <button class="w-7 h-7 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Zoom out (−)" aria-label="Zoom out" disabled={loading || !!error} onclick={zoomOut}>−</button>
-        <span class="w-12 text-center text-text-secondary tabular-nums">{scalePct}%</span>
+        <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30 tabular-nums" title={`Current zoom — click to reset to ${defaultScale}% (0)`} aria-label="Reset PDF zoom" disabled={loading || !!error} onclick={resetZoom}>{scalePct}%</button>
         <button class="w-7 h-7 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Zoom in (+)" aria-label="Zoom in" disabled={loading || !!error} onclick={zoomIn}>+</button>
-        <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30 tabular-nums" title={`Reset zoom to ${defaultScale}% (0)`} aria-label="Reset PDF zoom" disabled={loading || !!error} onclick={resetZoom}>{defaultScale}%</button>
         <button class="p-1.5 rounded hover:bg-surface-3 transition-colors disabled:opacity-30" class:bg-surface-3={pdfInvert} title="Invert page colors for dark reading" aria-label="Invert page colors" aria-pressed={pdfInvert} disabled={loading || !!error} onclick={toggleInvert}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" /></svg></button>
         <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Fit to width" aria-pressed={zoomMode === "page-width"} disabled={loading || !!error} onclick={fitWidth}>Width</button>
         <button class="px-2 py-1 rounded bg-surface-2 hover:bg-surface-3 disabled:opacity-30" title="Fit whole page" aria-pressed={zoomMode === "page-fit"} disabled={loading || !!error} onclick={fitPage}>Page</button>

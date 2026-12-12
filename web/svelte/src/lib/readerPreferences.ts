@@ -1,9 +1,9 @@
 export const READER_PREFERENCES_KEY = "library:reader-preferences";
 export const LEGACY_EPUB_PREFERENCES_KEY = "library:epub-settings";
 
-export const FONT_SIZES: readonly number[] = [80, 90, 100, 110, 125, 150, 175, 200];
-export const LINE_HEIGHTS: readonly number[] = [1.35, 1.5, 1.65, 1.8, 2];
-export const CONTENT_WIDTHS: readonly number[] = [560, 640, 720, 840, 960];
+export const FONT_SIZES: readonly number[] = [80, 90, 100, 110, 115, 125, 140, 150, 175, 200];
+export const LINE_HEIGHTS: readonly number[] = [1.35, 1.45, 1.5, 1.6, 1.65, 1.8, 2];
+export const CONTENT_WIDTHS: readonly number[] = [560, 640, 720, 840, 960, 1080];
 export const PDF_ZOOMS: readonly number[] = [80, 100, 110, 120, 135, 150, 175, 200];
 
 export type ReaderPreferences = {
@@ -18,14 +18,14 @@ export type ReaderPreferences = {
 };
 
 export const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
-  fontSize: 100,
-  fontFamily: "default",
-  lineHeight: 1.65,
-  contentWidth: 720,
+  fontSize: 110,
+  fontFamily: "serif",
+  lineHeight: 1.5,
+  contentWidth: 840,
   theme: "auto",
   spread: "none",
   flow: "paginated",
-  pdfZoom: 120,
+  pdfZoom: 100,
 };
 
 function allowed(value: number, values: readonly number[], fallback: number) {
