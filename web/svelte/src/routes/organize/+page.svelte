@@ -67,7 +67,9 @@
 </script>
 
 <div class="mx-auto max-w-5xl space-y-6">
-  <header><p class="ui-label text-text-muted">Managed library</p><h2 class="ui-title mt-1 text-2xl text-text-primary">Organize files safely</h2><p class="mt-2 text-sm text-text-secondary">Library copies verified canonical files into one consistent hierarchy. Your original files remain untouched.</p></header>
+  <header>
+    <a href="/settings" class="mb-3 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 -ml-1 text-sm text-text-secondary transition-colors hover:text-text-primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>Back to settings</a>
+    <p class="ui-label text-text-muted">Managed library</p><h2 class="ui-title mt-1 text-2xl text-text-primary">Organize files safely</h2><p class="mt-2 text-sm text-text-secondary">Library copies verified canonical files into one consistent hierarchy. Your original files remain untouched.</p></header>
   <form class="rounded-xl border border-border bg-surface-1 p-5" onsubmit={(event) => { event.preventDefault(); void saveRoot(); }}>
     <label class="text-sm font-medium" for="managed-root">Managed library folder</label>
     <div class="mt-3 flex flex-wrap gap-2">

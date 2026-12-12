@@ -32,7 +32,9 @@
 
 <div class="mx-auto w-full max-w-5xl space-y-6 pb-10">
   <header class="flex flex-wrap items-end justify-between gap-4">
-    <div><p class="ui-label text-text-muted">Catalog quality</p><h2 class="ui-title mt-1 text-2xl text-text-primary text-pretty">Metadata Review</h2><p class="mt-2 text-sm text-text-secondary">Review suggestions from Crossref, Open Library, and GROBID before they change your catalog.</p></div>
+    <div>
+      <a href="/settings" class="mb-3 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 -ml-1 text-sm text-text-secondary transition-colors hover:text-text-primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>Back to settings</a>
+      <p class="ui-label text-text-muted">Catalog quality</p><h2 class="ui-title mt-1 text-2xl text-text-primary text-pretty">Metadata Review</h2><p class="mt-2 text-sm text-text-secondary">Review suggestions from Crossref, Open Library, and GROBID before they change your catalog.</p></div>
     <span class="rounded-full border border-border bg-surface-1 px-3 py-1.5 text-sm tabular-nums text-text-secondary">{suggestions.length} pending</span>
   </header>
 

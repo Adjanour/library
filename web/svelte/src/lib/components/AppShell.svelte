@@ -133,10 +133,10 @@ import { reducedMotion } from '$lib/motion';
     <!-- Old and new pages share one grid cell so the exit fades in place
          while the entrance rises over it. The shell never
          scrolls: each page owns exactly one scroll region. -->
-    <div class="grid h-full min-h-0">
+    <div class="grid h-full min-h-0 grid-cols-[minmax(0,1fr)]">
       {#key page.url.pathname}
         <div
-          class="flex h-full min-h-0 flex-col [grid-area:1/1]"
+          class="flex h-full min-h-0 min-w-0 flex-col [grid-area:1/1]"
           in:fly={{ y: 12, duration: reducedMotion() ? 0 : 260, easing: cubicOut }}
           out:fade={{ duration: reducedMotion() ? 0 : 120 }}
         >
