@@ -129,9 +129,11 @@
     {:else if section === 'shortcuts'}
       <ShortcutsPanel />
     {:else if needsSettings}
-      {#if section !== 'about'}<h2 class="text-base font-medium capitalize">{section}</h2>{/if}
       {#if settings}
-        <div class="mt-4">
+        <!-- No route heading here: SettingsPanel renders its own section
+             title. mt-10 aligns its first heading with General's first
+             label (route h2 line + gap) so switching sections doesn't shift. -->
+        <div class="mt-10">
           {#key section}
           <SettingsPanel
             {settings}

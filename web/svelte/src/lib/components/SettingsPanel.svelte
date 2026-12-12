@@ -109,7 +109,9 @@
         </div>
       </header>{/if}
 
-      <div class="flex-1 overflow-y-auto p-6">
+      <!-- Route-embedded (hideHeader) the page owns spacing; panel padding
+           here would inset Library/Reading vs General/Shortcuts. -->
+      <div class={hideHeader ? 'flex-1 overflow-y-auto' : 'flex-1 overflow-y-auto p-6'}>
         {#if section === 'library'}
           <div class={embedded ? 'max-w-4xl' : 'max-w-xl'}>
             <h3 class="text-lg font-semibold">Your library folders</h3>
