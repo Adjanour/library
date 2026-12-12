@@ -206,6 +206,7 @@ export interface ReadingQueueItem {
 
 export interface ReadingDashboard {
   currently_reading: { item: Item; progress: ReadingProgress }[];
+  recent: { item: Item; progress: ReadingProgress }[];
   queue: ReadingQueueItem[];
   total_read_books: number;
   total_reading_minutes: number;

@@ -16,6 +16,15 @@
 
   const visible = $derived(source ? suggestions.filter((suggestion) => suggestion.source === source) : suggestions);
   const sources = $derived([...new Set(suggestions.map((suggestion) => suggestion.source))]);
+  // Render a window of the list: thousands of mounted cards make the
+  // page sluggish, so page through with Show more.
+  const PAGE_SIZE = 40;
+  let limit = $state(PAGE_SIZE);
+  const paged = $derived(visible.slice(0, limit));
+  function setSource(value: string) {
+    source = value;
+    limit = PAGE_SIZE;
+  }
 
   async function resolve(suggestion: PendingMetadataSuggestion, apply: boolean) {
     resolving = suggestion.id;
@@ -38,9 +47,9 @@
     <span class="rounded-full border border-border bg-surface-1 px-3 py-1.5 text-sm tabular-nums text-text-secondary">{suggestions.length} pending</span>
   </header>
 
-  <div class="flex flex-wrap items-center gap-2 border-b border-border pb-4"><button class={`rounded-full border px-3 py-1.5 text-xs ${source === '' ? 'border-border bg-surface-3 text-text-primary' : 'border-border text-text-secondary'}`} onclick={() => source = ''}>All {suggestions.length}</button>{#each sources as item}<button class={`rounded-full border px-3 py-1.5 text-xs capitalize ${source === item ? 'border-border bg-surface-3 text-text-primary' : 'border-border text-text-secondary'}`} onclick={() => source = item}>{item} {suggestions.filter((suggestion) => suggestion.source === item).length}</button>{/each}</div>
+  <div class="flex flex-wrap items-center gap-2 border-b border-border pb-4"><button class={`rounded-full border px-3 py-1.5 text-xs ${source === '' ? 'border-border bg-surface-3 text-text-primary' : 'border-border text-text-secondary'}`} onclick={() => setSource('')}>All {suggestions.length}</button>{#each sources as item}<button class={`rounded-full border px-3 py-1.5 text-xs capitalize ${source === item ? 'border-border bg-surface-3 text-text-primary' : 'border-border text-text-secondary'}`} onclick={() => setSource(item)}>{item} {suggestions.filter((suggestion) => suggestion.source === item).length}</button>{/each}</div>
 
   {#if loading}<div class="space-y-3">{#each Array(3) as _}<div class="h-36 animate-pulse rounded-xl border border-border bg-surface-1"></div>{/each}</div>
   {:else if visible.length === 0}<section class="rounded-xl border border-dashed border-border bg-surface-1 px-6 py-14 text-center"><h3 class="font-semibold">Nothing to review</h3><p class="mt-2 text-sm text-text-secondary">Run “Find Metadata” from an item’s detail panel to collect suggestions.</p></section>
-  {:else}<section class="space-y-3">{#each visible as suggestion (suggestion.id)}<article class="rounded-xl border border-border bg-surface-1 p-5"><div class="flex flex-wrap items-start justify-between gap-4"><div class="min-w-0"><p class="truncate font-semibold">{suggestion.item.title}</p><p class="mt-1 truncate text-sm text-text-secondary">{suggestion.item.authors || 'Unknown author'} · {suggestion.item.filename}</p></div><span class="rounded-full bg-surface-3 px-2.5 py-1 text-xs capitalize text-text-secondary">{suggestion.source}</span></div><div class="mt-5 grid gap-3 sm:grid-cols-[9rem_minmax(0,1fr)_auto]"><div><p class="text-xs font-medium uppercase tracking-wide text-text-muted">{suggestion.field}</p><p class="mt-1 text-xs text-text-secondary">{confidence(suggestion.confidence)}</p></div><p class="break-words text-sm text-text-primary">{suggestion.value}</p><div class="flex gap-2"><button class="rounded-lg border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2 disabled:opacity-50" disabled={resolving === suggestion.id} onclick={() => void resolve(suggestion, false)}>Dismiss</button><button class="ui-button-primary px-3 py-1.5 text-xs" disabled={resolving === suggestion.id} onclick={() => void resolve(suggestion, true)}>{resolving === suggestion.id ? 'Saving…' : 'Apply'}</button></div></div></article>{/each}</section>{/if}
+  {:else}<section class="space-y-3">{#each paged as suggestion (suggestion.id)}<article class="rounded-xl border border-border bg-surface-1 p-5"><div class="flex flex-wrap items-start justify-between gap-4"><div class="min-w-0"><p class="truncate font-semibold">{suggestion.item.title}</p><p class="mt-1 truncate text-sm text-text-secondary">{suggestion.item.authors || 'Unknown author'} · {suggestion.item.filename}</p></div><span class="rounded-full bg-surface-3 px-2.5 py-1 text-xs capitalize text-text-secondary">{suggestion.source}</span></div><div class="mt-5 grid gap-3 sm:grid-cols-[9rem_minmax(0,1fr)_auto]"><div><p class="text-xs font-medium uppercase tracking-wide text-text-muted">{suggestion.field}</p><p class="mt-1 text-xs text-text-secondary">{confidence(suggestion.confidence)}</p></div><p class="break-words text-sm text-text-primary">{suggestion.value}</p><div class="flex gap-2"><button class="rounded-lg border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2 disabled:opacity-50" disabled={resolving === suggestion.id} onclick={() => void resolve(suggestion, false)}>Dismiss</button><button class="ui-button-primary px-3 py-1.5 text-xs" disabled={resolving === suggestion.id} onclick={() => void resolve(suggestion, true)}>{resolving === suggestion.id ? 'Saving…' : 'Apply'}</button></div></div></article>{/each}</section>{#if limit < visible.length}<div class="pt-2 text-center"><button class="ui-button px-4 py-2 text-sm" onclick={() => (limit += PAGE_SIZE)}>Show more — {paged.length} of {visible.length} shown</button></div>{/if}{/if}
 </div>

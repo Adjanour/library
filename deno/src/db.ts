@@ -20,6 +20,7 @@ import type {
   ReadingQueueItem,
   ReadingSession,
   ReadingStatus,
+  ReadingStatusItem,
   SearchItem,
   SearchQuery,
   SearchResult,
@@ -1937,38 +1938,49 @@ export class DB {
       SELECT COALESCE(SUM(duration_seconds), 0) / 60 as m FROM reading_sessions WHERE started_at >= date('now', 'weekday 0', '-7 days')
     `).get() as { m: number };
 
+    const toEntry = (r: (typeof currentlyReading)[number]): ReadingStatusItem => ({
+      item: {
+        id: r.id,
+        title: r.title,
+        authors: r.authors,
+        year: r.year,
+        path: r.path,
+        filename: r.filename,
+        type: r.type,
+        category: r.category,
+        tags: r.tags,
+        purpose: r.purpose,
+        description: r.description,
+        size: r.size,
+        added_at: r.added_at,
+        updated_at: r.updated_at,
+      },
+      progress: {
+        item_id: r.item_id,
+        status: r.status,
+        progress_percent: r.progress_percent,
+        current_page: r.current_page,
+        total_pages: r.total_pages,
+        started_at: r.started_at,
+        finished_at: r.finished_at,
+        last_read_at: r.last_read_at,
+        updated_at: r.updated_at,
+      },
+      today_minutes: 0,
+      total_minutes: 0,
+    });
+
+    const recent = this.conn.prepare(`
+      SELECT i.*, rp.status, rp.progress_percent, rp.current_page, rp.total_pages, rp.started_at, rp.finished_at, rp.last_read_at, rp.updated_at
+      FROM reading_progress rp JOIN items i ON rp.item_id = i.id
+      WHERE i.ignored = 0 AND COALESCE(rp.last_read_at, rp.updated_at) IS NOT NULL
+      ORDER BY COALESCE(rp.last_read_at, rp.updated_at) DESC, i.id ASC
+      LIMIT 24
+    `).all() as unknown as (Item & ReadingProgress)[];
+
     return {
-      currently_reading: currentlyReading.map((r) => ({
-        item: {
-          id: r.id,
-          title: r.title,
-          authors: r.authors,
-          year: r.year,
-          path: r.path,
-          filename: r.filename,
-          type: r.type,
-          category: r.category,
-          tags: r.tags,
-          purpose: r.purpose,
-          description: r.description,
-          size: r.size,
-          added_at: r.added_at,
-          updated_at: r.updated_at,
-        },
-        progress: {
-          item_id: r.item_id,
-          status: r.status,
-          progress_percent: r.progress_percent,
-          current_page: r.current_page,
-          total_pages: r.total_pages,
-          started_at: r.started_at,
-          finished_at: r.finished_at,
-          last_read_at: r.last_read_at,
-          updated_at: r.updated_at,
-        },
-        today_minutes: 0,
-        total_minutes: 0,
-      })),
+      currently_reading: currentlyReading.map(toEntry),
+      recent: recent.map(toEntry),
       queue,
       total_read_books: totalReadBooks,
       total_reading_minutes: 0,
