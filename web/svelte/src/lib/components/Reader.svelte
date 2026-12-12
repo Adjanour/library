@@ -620,7 +620,13 @@
         const family = FONT_FAMILIES[settings.fontFamily];
         for (const [name, t] of Object.entries(THEMES)) {
             const fg = `${t.fg} !important`;
-            const text = { color: fg, "font-family": family };
+            // Publisher stylesheets often pin p/li/etc. to absolute px
+            // sizes, which beat inheritance from the scaled body and made
+            // the size control appear to do nothing. Force text elements
+            // back to 100% of their (scaled) parent; headings keep their
+            // proportional em sizes, which scale via the body percentage.
+            const text = { color: fg, "font-family": family, "font-size": "100% !important" };
+            const headingText = { color: fg, "font-family": family };
             rendition.themes.register(name, {
                 body: { ...themeBodyRules(t), "font-family": family, "font-size": `${settings.fontSize}%` },
                 "*": { color: fg },
@@ -630,13 +636,15 @@
                 blockquote: text,
                 td: text,
                 th: text,
-                h1: text,
-                h2: text,
-                h3: text,
-                h4: text,
-                h5: text,
-                h6: text,
-                a: text,
+                dt: text,
+                dd: text,
+                h1: headingText,
+                h2: headingText,
+                h3: headingText,
+                h4: headingText,
+                h5: headingText,
+                h6: headingText,
+                a: headingText,
             });
         }
     }
