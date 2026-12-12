@@ -59,20 +59,42 @@
     readerPreferences = settings.reading_preferences || loadReaderPreferences();
   });
 
-  async function saveReadingPreferences() {
+  let readingError = $state('');
+  let readingNoteTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Reading preferences save instantly on every change (matching the
+  // in-reader gear popover) — there is no separate Save button.
+  async function persistReading() {
     savingReading = true;
+    readingError = '';
     try {
-      await onSaveReading(readerPreferences);
+      await onSaveReading({ ...readerPreferences });
       saveReaderPreferences(readerPreferences);
       readingSaved = true;
+      if (readingNoteTimer) clearTimeout(readingNoteTimer);
+      readingNoteTimer = setTimeout(() => { readingSaved = false; }, 2500);
+    } catch {
+      readingError = 'Could not save reading preferences.';
     } finally {
       savingReading = false;
     }
   }
 
+  function setReadingField<K extends keyof typeof readerPreferences>(key: K, value: (typeof readerPreferences)[K]) {
+    readerPreferences[key] = value;
+    void persistReading();
+  }
+
+  function stepReading(key: 'fontSize' | 'lineHeight' | 'contentWidth' | 'pdfZoom', values: readonly number[], delta: number) {
+    const current = readerPreferences[key];
+    const index = values.indexOf(current);
+    const next = values[Math.max(0, Math.min(values.length - 1, (index < 0 ? 0 : index) + delta))];
+    if (next !== current) setReadingField(key, next as (typeof readerPreferences)[typeof key]);
+  }
+
   function resetReadingPreferences() {
     readerPreferences = { ...DEFAULT_READER_PREFERENCES };
-    readingSaved = false;
+    void persistReading();
   }
 
   function addDirectory() {
@@ -132,6 +154,32 @@
       <!-- Route-embedded (hideHeader) the page owns spacing; panel padding
            here would inset Library/Reading vs General/Shortcuts. -->
       <div class={hideHeader ? 'flex-1 overflow-y-auto' : 'flex-1 overflow-y-auto p-6'}>
+        {#snippet settingLabel(label: string, sub: string)}
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-medium">{label}</p>
+            <p class="mt-0.5 text-xs leading-4 text-text-muted">{sub}</p>
+          </div>
+        {/snippet}
+        {#snippet stepperRow(label: string, sub: string, valueText: string, canMinus: boolean, canPlus: boolean, onMinus: () => void, onPlus: () => void)}
+          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            {@render settingLabel(label, sub)}
+            <div class="flex shrink-0 items-center gap-1">
+              <button type="button" class="grid size-8 place-items-center rounded-lg border border-border bg-surface-2 text-sm hover:bg-surface-3 disabled:opacity-35" disabled={!canMinus} aria-label={`Decrease ${label}`} onclick={onMinus}>−</button>
+              <span class="w-16 text-center text-sm tabular-nums">{valueText}</span>
+              <button type="button" class="grid size-8 place-items-center rounded-lg border border-border bg-surface-2 text-sm hover:bg-surface-3 disabled:opacity-35" disabled={!canPlus} aria-label={`Increase ${label}`} onclick={onPlus}>+</button>
+            </div>
+          </div>
+        {/snippet}
+        {#snippet segmentedRow(label: string, sub: string, options: { value: string; label: string }[], current: string, onPick: (value: string) => void, disabled = false)}
+          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            {@render settingLabel(label, sub)}
+            <div class="flex shrink-0 flex-wrap justify-end gap-0.5 rounded-full border border-border bg-surface-2/70 p-1 shadow-sm" role="group" aria-label={label}>
+              {#each options as option}
+                <button type="button" class="rounded-full px-3 py-1.5 text-xs font-medium transition-colors {current === option.value ? 'bg-surface-3 text-text-primary shadow-sm' : 'text-text-secondary hover:text-text-primary'} disabled:opacity-40" aria-pressed={current === option.value} {disabled} onclick={() => onPick(option.value)}>{option.label}</button>
+              {/each}
+            </div>
+          </div>
+        {/snippet}
         {#if section === 'library'}
           <div class={embedded ? 'max-w-4xl' : 'max-w-xl'}>
             <h3 class="text-lg font-semibold">Your library folders</h3>
@@ -156,53 +204,60 @@
             </form>
             <p class="mt-2 text-xs text-text-muted">Folder picker support will arrive with the signed macOS and Windows shells; paths are validated before saving.</p>
 
-            <h3 class="mt-8 text-lg font-semibold">Catalog page size</h3>
-            <p class="mt-1 text-sm leading-5 text-text-secondary">How many books All Library shows per page.</p>
-            <div class="mt-4 flex max-w-3xl items-center justify-between rounded-xl border border-border bg-surface-1 px-4 py-3 text-sm">
-              <label for="catalog-page-size">Books per page</label>
-              <span class="text-xs text-text-muted" role="status">{pageSizeSaved ? 'Saved' : 'Applies instantly'}</span>
-              <select id="catalog-page-size" class="rounded-lg border border-border bg-surface-2 px-3 py-2" value={catalogPageSize} onchange={(event) => void changePageSize(Number(event.currentTarget.value))}>
-                {#each [12, 24, 36, 48, 60, 96] as value}<option value={value}>{value}</option>{/each}
-              </select>
+            <div class="mt-3 flex max-w-3xl flex-wrap items-center gap-3">
+              <p class="min-w-0 flex-1 text-xs {error ? 'text-error' : 'text-text-muted'}" role="status">
+                {#if error}{error}{:else if foldersDirty}Unsaved folder changes — saving rescans your library.{:else}Folders are saved.{/if}
+              </p>
+              {#if onClose}<button class="rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-2" onclick={onClose}>Cancel</button>{/if}
+              <button class="ui-button-primary px-4 py-2 text-sm disabled:opacity-40" disabled={saving || !foldersDirty} onclick={save}>{saving ? 'Saving…' : 'Save folders & rescan'}</button>
+            </div>
+
+            <h3 class="mt-10 text-lg font-semibold">Catalog</h3>
+            <p class="mt-1 text-sm leading-5 text-text-secondary">Display preferences for All Library. These apply instantly — no rescan needed.</p>
+            <div class="mt-4 max-w-3xl divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1">
+              <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div class="min-w-0 flex-1">
+                  <label for="catalog-page-size" class="text-sm font-medium">Books per page</label>
+                  <p class="mt-0.5 text-xs leading-4 text-text-muted">How many books All Library shows on each page.</p>
+                </div>
+                <span class="text-xs text-text-muted" role="status">{pageSizeSaved ? 'Saved' : ''}</span>
+                <select id="catalog-page-size" class="w-40 shrink-0 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm" value={catalogPageSize} onchange={(event) => void changePageSize(Number(event.currentTarget.value))}>
+                  {#each [12, 24, 36, 48, 60, 96] as value}<option value={value}>{value}</option>{/each}
+                </select>
+              </div>
             </div>
           </div>
         {:else if section === 'reading'}
           <div class={embedded ? 'max-w-4xl' : 'max-w-xl'}>
             <h3 class="text-lg font-semibold">Reading preferences</h3>
-            <p class="mt-1 text-sm leading-5 text-text-secondary">Set the defaults used whenever a PDF or EPUB opens. EPUB controls remain available inside the reader for quick adjustments.</p>
-            <div class="mt-6 grid grid-cols-[1fr_180px] items-center gap-x-8 gap-y-4 rounded-xl border border-border bg-surface-1 p-5 text-sm">
-              <label for="reader-font">Typeface</label>
-              <select id="reader-font" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.fontFamily}>
-                <option value="default">IBM Plex Serif</option><option value="sans">Inter</option><option value="serif">Serif</option><option value="newsreader">Newsreader</option><option value="mono">Monospace</option>
-              </select>
-              <label for="reader-size">EPUB text size</label>
-              <select id="reader-size" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.fontSize}>
-                {#each FONT_SIZES as value}<option value={value}>{value}%</option>{/each}
-              </select>
-              <label for="reader-line">Line spacing</label>
-              <select id="reader-line" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.lineHeight}>
-                {#each LINE_HEIGHTS as value}<option value={value}>{value}</option>{/each}
-              </select>
-              <label for="reader-width">Text column</label>
-              <select id="reader-width" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.contentWidth}>
-                {#each CONTENT_WIDTHS as value}<option value={value}>{value}px</option>{/each}
-              </select>
-              <label for="reader-theme">EPUB theme</label>
-              <select id="reader-theme" class="rounded-lg border border-border bg-surface-2 px-3 py-2 capitalize" bind:value={readerPreferences.theme}>
-                <option value="auto">Match app</option><option value="light">Light</option><option value="sepia">Sepia</option><option value="dark">Dark</option><option value="black">Black</option>
-              </select>
-              <label for="reader-flow">Page flow</label>
-              <select id="reader-flow" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.flow}>
-                <option value="paginated">Paginated</option><option value="scrolled">Continuous scroll</option>
-              </select>
-              <label for="reader-spread">Page spread</label>
-              <select id="reader-spread" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.spread}>
-                <option value="none">Single page</option><option value="both">Two pages</option>
-              </select>
-              <label for="pdf-zoom">PDF zoom</label>
-              <select id="pdf-zoom" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={readerPreferences.pdfZoom}>
-                {#each PDF_ZOOMS as value}<option value={value}>{value}%</option>{/each}
-              </select>
+            <p class="mt-1 text-sm leading-5 text-text-secondary">Defaults used whenever a PDF or EPUB opens. Changes save immediately; the in-reader controls adjust the same preferences for the current book.</p>
+
+            <h4 class="ui-label mt-8 text-text-muted">EPUB</h4>
+            <div class="mt-2 max-w-3xl divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1">
+              <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                {@render settingLabel('Typeface', 'Book text font. Newsreader is optimized for screens.')}
+                <select id="reader-font" class="w-44 shrink-0 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm" value={readerPreferences.fontFamily} onchange={(event) => setReadingField('fontFamily', event.currentTarget.value as typeof readerPreferences.fontFamily)}>
+                  <option value="default">IBM Plex Serif</option><option value="sans">Inter</option><option value="serif">Serif</option><option value="newsreader">Newsreader</option><option value="mono">Monospace</option>
+                </select>
+              </div>
+              {@render stepperRow('Text size', 'Scales book text relative to the publisher size.', `${readerPreferences.fontSize}%`, readerPreferences.fontSize !== FONT_SIZES[0], readerPreferences.fontSize !== FONT_SIZES[FONT_SIZES.length - 1], () => stepReading('fontSize', FONT_SIZES, -1), () => stepReading('fontSize', FONT_SIZES, 1))}
+              {@render stepperRow('Line spacing', 'Vertical rhythm between lines of book text.', `${readerPreferences.lineHeight}`, readerPreferences.lineHeight !== LINE_HEIGHTS[0], readerPreferences.lineHeight !== LINE_HEIGHTS[LINE_HEIGHTS.length - 1], () => stepReading('lineHeight', LINE_HEIGHTS, -1), () => stepReading('lineHeight', LINE_HEIGHTS, 1))}
+              {@render stepperRow('Text column', 'Maximum width of the reading column on wide screens.', `${readerPreferences.contentWidth}px`, readerPreferences.contentWidth !== CONTENT_WIDTHS[0], readerPreferences.contentWidth !== CONTENT_WIDTHS[CONTENT_WIDTHS.length - 1], () => stepReading('contentWidth', CONTENT_WIDTHS, -1), () => stepReading('contentWidth', CONTENT_WIDTHS, 1))}
+              {@render segmentedRow('EPUB theme', 'Paper color for books. Match app follows your app appearance.', [{ value: 'auto', label: 'Match app' }, { value: 'light', label: 'Light' }, { value: 'sepia', label: 'Sepia' }, { value: 'dark', label: 'Dark' }, { value: 'black', label: 'Black' }], readerPreferences.theme, (value) => setReadingField('theme', value as typeof readerPreferences.theme))}
+              {@render segmentedRow('Page flow', 'Pages turn one screen at a time; Scroll flows through the whole book.', [{ value: 'paginated', label: 'Pages' }, { value: 'scrolled', label: 'Scroll' }], readerPreferences.flow, (value) => setReadingField('flow', value as typeof readerPreferences.flow))}
+              {@render segmentedRow('Page spread', 'Two pages side by side in paginated mode on wide screens.', [{ value: 'none', label: 'Single' }, { value: 'both', label: 'Two pages' }], readerPreferences.spread, (value) => setReadingField('spread', value as typeof readerPreferences.spread), readerPreferences.flow === 'scrolled')}
+            </div>
+
+            <h4 class="ui-label mt-8 text-text-muted">PDF</h4>
+            <div class="mt-2 max-w-3xl divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1">
+              {@render stepperRow('PDF zoom', 'Opening zoom for PDFs. Fit-width stays available in the toolbar.', `${readerPreferences.pdfZoom}%`, readerPreferences.pdfZoom !== PDF_ZOOMS[0], readerPreferences.pdfZoom !== PDF_ZOOMS[PDF_ZOOMS.length - 1], () => stepReading('pdfZoom', PDF_ZOOMS, -1), () => stepReading('pdfZoom', PDF_ZOOMS, 1))}
+            </div>
+
+            <div class="mt-4 flex max-w-3xl flex-wrap items-center gap-3">
+              <p class="min-w-0 flex-1 text-xs {readingError ? 'text-error' : 'text-text-muted'}" role="status">
+                {#if readingError}{readingError}{:else if savingReading}Saving…{:else if readingSaved}Saved.{/if}
+              </p>
+              <button class="rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-2" onclick={resetReadingPreferences}>Reset defaults</button>
             </div>
           </div>
         {:else}
@@ -218,19 +273,8 @@
         {/if}
       </div>
 
-      {#if section === 'library'}
-        <footer class="min-h-16 shrink-0 border-t border-border px-6 py-3 flex items-center gap-3" class:mt-auto={!embedded}>
-          {#if error}<p class="min-w-0 flex-1 text-xs text-error">{error}</p>{:else if foldersDirty}<p class="min-w-0 flex-1 text-xs text-text-muted">Unsaved folder changes</p>{:else}<div class="flex-1"></div>{/if}
-           {#if onClose}<button class="rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-2" onclick={onClose}>Cancel</button>{/if}
-          <button class="ui-button-primary px-4 py-2 text-sm disabled:opacity-40" disabled={saving || !foldersDirty} onclick={save}>{saving ? 'Saving…' : 'Save folders & rescan'}</button>
-        </footer>
-      {:else if section === 'reading'}
-        <footer class="min-h-16 shrink-0 border-t border-border px-6 py-3 flex items-center gap-3">
-          <div class="flex-1 text-xs text-success">{readingSaved ? 'Reading defaults saved.' : ''}</div>
-          <button class="rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-2" onclick={resetReadingPreferences}>Reset defaults</button>
-          <button class="ui-button-primary px-4 py-2 text-sm" disabled={savingReading} onclick={saveReadingPreferences}>{savingReading ? 'Saving…' : 'Save preferences'}</button>
-        </footer>
-      {/if}
+      <!-- Actions live with their groups above (folders save/rescan in
+           Library, instant-save status + reset in Reading) — no footer bar. -->
     </section>
   </div>
 </div>

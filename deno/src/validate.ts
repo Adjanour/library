@@ -133,14 +133,14 @@ export const AnnotationSchema = z.object({
 
 export const ReaderPreferencesSchema = z.object({
   fontSize: z.number().refine((value) =>
-    [80, 90, 100, 110, 125, 150, 175, 200].includes(value)
+    [80, 90, 100, 110, 115, 125, 140, 150, 175, 200].includes(value)
   ),
-  fontFamily: z.enum(["default", "serif", "sans", "mono"]),
+  fontFamily: z.enum(["default", "serif", "sans", "mono", "newsreader"]),
   lineHeight: z.number().refine((value) =>
-    [1.35, 1.5, 1.65, 1.8, 2].includes(value)
+    [1.35, 1.45, 1.5, 1.6, 1.65, 1.8, 2].includes(value)
   ),
   contentWidth: z.number().refine((value) =>
-    [560, 640, 720, 840, 960].includes(value)
+    [560, 640, 720, 840, 960, 1080].includes(value)
   ),
   theme: z.enum(["auto", "light", "sepia", "dark", "black"]),
   spread: z.enum(["none", "both"]),

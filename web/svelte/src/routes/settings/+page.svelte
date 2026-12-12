@@ -151,7 +151,7 @@
             initialSection={section === 'about' ? 'about' : section}
             onSave={save}
             onSavePageSize={savePageSize}
-            onSaveReading={async (prefs: Parameters<typeof api.updateReadingPreferences>[0]) => { await api.updateReadingPreferences(prefs); toast('Reading preferences saved'); }}
+            onSaveReading={async (prefs: Parameters<typeof api.updateReadingPreferences>[0]) => { await api.updateReadingPreferences(prefs); }}
           />
           {/key}
         </div>
