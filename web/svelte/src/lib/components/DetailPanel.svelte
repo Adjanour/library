@@ -277,7 +277,7 @@
           <button class="ui-button-primary compact-action" title="Open (o)" onclick={() => onOpen(item)}>Open</button>
         {/if}
         <details class="min-w-0">
-          <summary class="ui-button compact-action cursor-pointer">More actions<span aria-hidden="true" class="more-chevron">⌄</span></summary>
+          <summary class="ui-button compact-action cursor-pointer">More actions<svg aria-hidden="true" class="more-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6" /></svg></summary>
           <div class="mt-1 grid gap-0.5 rounded-lg border border-border bg-surface-1 p-1">
             {#if readable}
               <button class="secondary-action rounded-sm" title="Open (o)" onclick={() => onOpen(item)}>Open file</button>
@@ -325,24 +325,48 @@
 
           <!-- Manual progress lives behind a quiet disclosure -->
           <details class="group mt-2">
-            <summary class="cursor-pointer select-none text-xs text-text-secondary hover:text-text-primary">Adjust progress</summary>
-            <div class="mt-2 grid grid-cols-3 gap-2">
+            <summary class="flex cursor-pointer select-none items-center gap-1.5 rounded-md py-1 text-xs text-text-secondary transition-colors hover:text-text-primary">
+              <svg class="disc-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+              Adjust progress
+            </summary>
+            <div class="mt-2 space-y-3 rounded-lg border border-border bg-surface-1 p-3">
               <div>
-                <label for="percent" class="text-xs text-text-muted">Percent</label>
-                <input id="percent" type="number" min="0" max="100" bind:value={editInput.percent} class="ui-field text-xs" />
+                <div class="flex items-center justify-between">
+                  <label for="percent" class="text-xs text-text-muted">Progress</label>
+                  <span class="text-xs tabular-nums text-text-secondary">{Math.round(editInput.percent || 0)}%</span>
+                </div>
+                <input
+                  id="percent"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  class="progress-slider mt-1.5 w-full"
+                  bind:value={editInput.percent}
+                  oninput={() => { if (editInput.pages > 0) editInput.page = Math.round((editInput.pages * (editInput.percent || 0)) / 100); }}
+                />
               </div>
-              <div>
-                <label for="page" class="text-xs text-text-muted">Page</label>
-                <input id="page" type="number" min="0" bind:value={editInput.page} class="ui-field text-xs" />
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label for="page" class="text-xs text-text-muted">Current page</label>
+                  <input
+                    id="page"
+                    type="number"
+                    min="0"
+                    bind:value={editInput.page}
+                    class="ui-field mt-1 text-xs"
+                    oninput={() => { if (editInput.pages > 0) editInput.percent = Math.round(((editInput.page || 0) / editInput.pages) * 100); }}
+                  />
+                </div>
+                <div>
+                  <label for="total" class="text-xs text-text-muted">Total pages</label>
+                  <input id="total" type="number" min="0" bind:value={editInput.pages} class="ui-field mt-1 text-xs" />
+                </div>
               </div>
-              <div>
-                <label for="total" class="text-xs text-text-muted">Total</label>
-                <input id="total" type="number" min="0" bind:value={editInput.pages} class="ui-field text-xs" />
+              <div class="flex gap-2 pt-0.5">
+                <button class="ui-button-primary flex-1 px-3 py-1.5 text-xs" onclick={updateProgress}>Update progress</button>
+                <button class="rounded-lg px-3 py-1.5 text-xs text-success bg-success/15 transition-colors hover:bg-success/25" onclick={finishBook}>Mark finished</button>
               </div>
-            </div>
-            <div class="mt-2 flex gap-2">
-              <button class="ui-button px-2.5 py-1 text-xs" onclick={updateProgress}>Update</button>
-              <button class="px-2.5 py-1 text-xs text-success bg-success/15 rounded transition-colors hover:bg-success/25" onclick={finishBook}>Mark Finished</button>
             </div>
           </details>
 
@@ -411,7 +435,10 @@
           </div>
           {#if metadataEvidence.length > 0}
             <details class="mt-2">
-              <summary class="cursor-pointer text-text-secondary">Metadata evidence ({metadataEvidence.length})</summary>
+              <summary class="flex cursor-pointer items-center gap-1.5 rounded-md py-1 text-text-secondary transition-colors hover:text-text-primary">
+                <svg class="disc-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+                Metadata evidence ({metadataEvidence.length})
+              </summary>
               <div class="mt-1.5 space-y-1">
                 {#each metadataEvidence as candidate}
                   <div class="flex items-start justify-between gap-2">
@@ -427,7 +454,10 @@
         <!-- Editable metadata, collapsed by default -->
         <section class="border-b border-border p-4">
           <details>
-            <summary class="cursor-pointer select-none text-xs text-text-secondary hover:text-text-primary">Edit metadata</summary>
+            <summary class="flex cursor-pointer select-none items-center gap-1.5 rounded-md py-1 text-xs text-text-secondary transition-colors hover:text-text-primary">
+              <svg class="disc-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+              Edit metadata
+            </summary>
             <div class="mt-2">
               <MetadataEditor {item} onSaved={onSaved} />
             </div>
@@ -480,9 +510,13 @@
 
 <style>
   .compact-action { min-height: 1.75rem; padding: 0.25rem 0.625rem; font-size: 0.75rem; }
-  summary.compact-action::-webkit-details-marker { display: none; }
-  .more-chevron { line-height: 1; }
+  summary::-webkit-details-marker { display: none; }
+  summary::marker { content: ""; }
+  .more-chevron { flex-shrink: 0; transition: transform 200ms var(--ease-out, ease); }
   details[open] .more-chevron { transform: rotate(180deg); }
+  .disc-chevron { flex-shrink: 0; transition: transform 200ms var(--ease-out, ease); }
+  details[open] .disc-chevron { transform: rotate(90deg); }
+  .progress-slider { accent-color: var(--link); cursor: pointer; }
   .secondary-action {
     padding: 0.25rem 0.5rem;
     text-align: start;
