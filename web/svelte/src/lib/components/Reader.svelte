@@ -1362,8 +1362,13 @@
                 </div>
             </div>
         {/if}
-            <div bind:this={viewer} class="w-full h-full mx-auto"
-                style:max-width={`${settings.contentWidth * (settings.flow === "paginated" && settings.spread === "both" ? 2 : 1)}px`}></div>
+            <div class="h-full w-full" style:background={THEMES[effectiveTheme()].bg}>
+                <!-- Inline styles only: epubjs overwrites this element's
+                     className with its flow classes ("scrolled ltr"),
+                     which wiped the Tailwind mx-auto centering and left
+                     the page column glued to the left edge. -->
+                <div bind:this={viewer} style={`width:100%;height:100%;margin:0 auto;max-width:${settings.contentWidth * (settings.flow === "paginated" && settings.spread === "both" ? 2 : 1)}px`}></div>
+            </div>
         </ReaderWorkspace>
     {/if}
 </div>
