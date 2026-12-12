@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Select from '$lib/components/Select.svelte';
   import type { AppSettings } from '$lib/api';
   import {
     CONTENT_WIDTHS,
@@ -37,6 +38,14 @@
   let readerPreferences = $state({ ...DEFAULT_READER_PREFERENCES });
   const foldersDirty = $derived(JSON.stringify(directories) !== JSON.stringify(settings.scan_directories));
   let pageSizeNoteTimer: ReturnType<typeof setTimeout> | undefined;
+  const pageSizeOptions = [12, 24, 36, 48, 60, 96].map((s) => ({ value: String(s), label: String(s) }));
+  const typefaceOptions = [
+    { value: 'default', label: 'IBM Plex Serif' },
+    { value: 'sans', label: 'Inter' },
+    { value: 'serif', label: 'Serif' },
+    { value: 'newsreader', label: 'Newsreader' },
+    { value: 'mono', label: 'Monospace' },
+  ];
 
   async function changePageSize(value: number) {
     catalogPageSize = value;
@@ -221,9 +230,7 @@
                   <p class="mt-0.5 text-xs leading-4 text-text-muted">How many books All Library shows on each page.</p>
                 </div>
                 <span class="text-xs text-text-muted" role="status">{pageSizeSaved ? 'Saved' : ''}</span>
-                <select id="catalog-page-size" class="w-40 shrink-0 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm" value={catalogPageSize} onchange={(event) => void changePageSize(Number(event.currentTarget.value))}>
-                  {#each [12, 24, 36, 48, 60, 96] as value}<option value={value}>{value}</option>{/each}
-                </select>
+                <Select id="catalog-page-size" label="Books per page" class="w-40 shrink-0" value={String(catalogPageSize)} options={pageSizeOptions} onchange={(value) => void changePageSize(Number(value))} />
               </div>
             </div>
           </div>
@@ -236,9 +243,7 @@
             <div class="mt-2 max-w-3xl divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-1">
               <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                 {@render settingLabel('Typeface', 'Book text font. Newsreader is optimized for screens.')}
-                <select id="reader-font" class="w-44 shrink-0 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm" value={readerPreferences.fontFamily} onchange={(event) => setReadingField('fontFamily', event.currentTarget.value as typeof readerPreferences.fontFamily)}>
-                  <option value="default">IBM Plex Serif</option><option value="sans">Inter</option><option value="serif">Serif</option><option value="newsreader">Newsreader</option><option value="mono">Monospace</option>
-                </select>
+                <Select id="reader-font" label="Typeface" class="w-44 shrink-0" value={readerPreferences.fontFamily} options={typefaceOptions} onchange={(value) => setReadingField('fontFamily', value as typeof readerPreferences.fontFamily)} />
               </div>
               {@render stepperRow('Text size', 'Scales book text relative to the publisher size.', `${readerPreferences.fontSize}%`, readerPreferences.fontSize !== FONT_SIZES[0], readerPreferences.fontSize !== FONT_SIZES[FONT_SIZES.length - 1], () => stepReading('fontSize', FONT_SIZES, -1), () => stepReading('fontSize', FONT_SIZES, 1))}
               {@render stepperRow('Line spacing', 'Vertical rhythm between lines of book text.', `${readerPreferences.lineHeight}`, readerPreferences.lineHeight !== LINE_HEIGHTS[0], readerPreferences.lineHeight !== LINE_HEIGHTS[LINE_HEIGHTS.length - 1], () => stepReading('lineHeight', LINE_HEIGHTS, -1), () => stepReading('lineHeight', LINE_HEIGHTS, 1))}

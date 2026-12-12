@@ -5,6 +5,7 @@
     import { queryClient } from "$lib/queryClient";
     import { runtimeQueries } from "$lib/runtimeQueries";
     import ReaderWorkspace from "$lib/components/ReaderWorkspace.svelte";
+    import Select from "$lib/components/Select.svelte";
     import PdfReader from "$lib/components/PdfReader.svelte";
     import { releaseEpub, warmEpub } from "$lib/epubCache";
     import { openWithRenditionFallback, type EpubRenditionMethod } from "$lib/epubRendition";
@@ -1194,14 +1195,7 @@
             <!-- Font family -->
             <div class="flex items-center gap-1.5">
                 <span class="ui-label text-text-muted">Face</span>
-                <select aria-label="Font family" class="bg-surface-2 border border-border rounded px-2 py-1 text-xs text-text-primary outline-none cursor-pointer hover:bg-surface-3 transition-colors"
-                    value={settings.fontFamily} onchange={(e) => changeFontFamily(e.currentTarget.value)}>
-                    <option value="default">Default</option>
-                    <option value="serif">Serif</option>
-                    <option value="newsreader">Newsreader</option>
-                    <option value="sans">Sans-serif</option>
-                    <option value="mono">Monospace</option>
-                </select>
+                <Select label="Font family" compact class="w-36" value={settings.fontFamily} options={[{ value: 'default', label: 'Default' }, { value: 'serif', label: 'Serif' }, { value: 'newsreader', label: 'Newsreader' }, { value: 'sans', label: 'Sans-serif' }, { value: 'mono', label: 'Monospace' }]} onchange={(value) => changeFontFamily(value)} />
             </div>
 
             <div class="w-px h-5 bg-border shrink-0"></div>
