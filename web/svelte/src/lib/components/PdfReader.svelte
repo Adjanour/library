@@ -32,6 +32,13 @@
     let defaultScale = $state(DEFAULT_READER_PREFERENCES.pdfZoom);
     let scalePct = $state(DEFAULT_READER_PREFERENCES.pdfZoom);
     let zoomMode = $state("");
+    // The fit mode the user explicitly chose (page-width/page-fit), kept
+    // across outline/link navigation whose destinations carry their own
+    // zoom — pdf.js would otherwise reset the view to the destination zoom.
+    let userZoomMode = "";
+    function preserveZoomMode() {
+        if (userZoomMode && pdfViewer) pdfViewer.currentScaleValue = userZoomMode;
+    }
     let searchInput = $state<HTMLInputElement>();
     let searchButton = $state<HTMLButtonElement>();
     let showSearch = $state(false);
@@ -309,6 +316,7 @@
     function goToPage(n: number) {
         if (!pdfViewer || totalPages === 0) return;
         pdfViewer.currentPageNumber = Math.max(1, Math.min(totalPages, Math.trunc(n)));
+        preserveZoomMode();
     }
     function nextPage() {
         goToPage(currentPage + 1);
@@ -318,22 +326,29 @@
     }
     function zoomIn() {
         if (!pdfViewer) return;
+        userZoomMode = "";
         const next = Math.min(400, Math.round(pdfViewer.currentScale * 100 + 10));
         pdfViewer.currentScaleValue = next / 100;
     }
     function zoomOut() {
         if (!pdfViewer) return;
+        userZoomMode = "";
         const next = Math.max(25, Math.round(pdfViewer.currentScale * 100 - 10));
         pdfViewer.currentScaleValue = next / 100;
     }
     function fitWidth() {
-        if (pdfViewer) pdfViewer.currentScaleValue = "page-width";
+        if (!pdfViewer) return;
+        userZoomMode = "page-width";
+        pdfViewer.currentScaleValue = "page-width";
     }
     function fitPage() {
-        if (pdfViewer) pdfViewer.currentScaleValue = "page-fit";
+        if (!pdfViewer) return;
+        userZoomMode = "page-fit";
+        pdfViewer.currentScaleValue = "page-fit";
     }
     function resetZoom() {
         if (!pdfViewer) return;
+        userZoomMode = "";
         pdfViewer.currentScaleValue = defaultScale / 100;
     }
     const bookmarkLocation = () => `pdf-page:${currentPage}`;
@@ -424,6 +439,7 @@
         try {
             if (!panelPinned) await closePanel();
             await linkService.goToDestination(dest);
+            preserveZoomMode();
         } catch {}
     }
 
@@ -516,6 +532,10 @@
                 eventBus,
                 externalLinkTarget: 2,
                 externalLinkRel: "noopener",
+                // Keep the reader's current zoom across outline/link jumps;
+                // destinations carry their own zoom (often 100% or Fit)
+                // which otherwise discards the user's fit-width choice.
+                ignoreDestinationZoom: true,
             });
             findController = new viewerMod.PDFFindController({ eventBus, linkService });
 
@@ -531,8 +551,8 @@
             });
             linkService.setViewer(pdfViewer);
             resizeObserver = new ResizeObserver(() => {
-                if (!loading && (zoomMode === "page-width" || zoomMode === "page-fit")) {
-                    pdfViewer.currentScaleValue = zoomMode;
+                if (!loading && (userZoomMode === "page-width" || userZoomMode === "page-fit")) {
+                    pdfViewer.currentScaleValue = userZoomMode;
                 }
             });
             resizeObserver.observe(container);
@@ -568,6 +588,7 @@
             eventBus.on("scalechanging", (e: { scale?: number; presetValue?: string }) => {
                 if (!mounted || typeof e?.scale !== "number") return;
                 scalePct = Math.round(e.scale * 100);
+                if (e.presetValue) userZoomMode = e.presetValue;
                 zoomMode = e.presetValue ?? "";
             });
             const onMatches = (e: { matchesCount?: { current?: number; total?: number } }) => {
