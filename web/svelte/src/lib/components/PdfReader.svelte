@@ -44,6 +44,14 @@
     let panelTitle = $derived(panel === "bookmarks" ? "Bookmarks" : "Contents");
     let contentsButton = $state<HTMLButtonElement>();
     let panelCloseButton = $state<HTMLButtonElement>();
+    function readPanelPinned() {
+        try { return localStorage.getItem("library:panel-pinned") === "1"; } catch { return false; }
+    }
+    let panelPinned = $state(readPanelPinned());
+    function togglePanelPin() {
+        panelPinned = !panelPinned;
+        try { localStorage.setItem("library:panel-pinned", panelPinned ? "1" : "0"); } catch {}
+    }
     let outline = $state<{ title: string; dest: any; depth: number }[]>([]);
     let bookmarks = $state<{ id: number; location: string; label: string; percent: number }[]>([]);
     let pdfInvert = $state(false);
@@ -347,7 +355,7 @@
     }
     async function openBookmark(location: string) {
         const page = Number(location.match(/^pdf-page:(\d+)$/)?.[1]);
-        await closePanel();
+        if (!panelPinned) await closePanel();
         if (page) goToPage(page);
     }
 
@@ -414,7 +422,7 @@
     async function goToOutlineEntry(dest: any) {
         if (!dest || !linkService) return;
         try {
-            await closePanel();
+            if (!panelPinned) await closePanel();
             await linkService.goToDestination(dest);
         } catch {}
     }
@@ -785,9 +793,14 @@
                         <div class="text-sm font-medium">{panelTitle}</div>
                         <div class="text-xs text-text-muted">{panel === 'bookmarks' ? `${bookmarks.length} saved` : `${outline.length} sections`}</div>
                     </div>
-                    <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" bind:this={panelCloseButton} onclick={closePanel}>
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-                    </button>
+                    <div class="flex items-center gap-1">
+                        <button class="p-1.5 rounded hover:bg-surface-3" class:bg-surface-3={panelPinned} class:text-text-primary={panelPinned} aria-pressed={panelPinned} aria-label={panelPinned ? "Unpin panel" : "Keep panel open"} title={panelPinned ? "Pinned — navigating keeps the panel open" : "Keep panel open when you navigate"} onclick={togglePanelPin}>
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill={panelPinned ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M9 4h6v5l3 3H6l3-3z" /><path d="M12 12v8" /></svg>
+                        </button>
+                        <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" bind:this={panelCloseButton} onclick={closePanel}>
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                        </button>
+                    </div>
                 </div>
                 <div class="overflow-y-auto p-2">
                     {#if panel === 'bookmarks' && bookmarks.length === 0}

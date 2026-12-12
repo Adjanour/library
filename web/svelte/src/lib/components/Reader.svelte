@@ -83,7 +83,28 @@
     let panelCloseButton = $state<HTMLButtonElement>();
     const panelId = $props.id();
     let panelTitle = $derived(showPanel === "contents" ? "Contents" : showPanel === "bookmarks" ? "Bookmarks" : showPanel === "search" ? "Find in book" : "Highlights");
-    let activeContentsIndex = $derived(contents.findIndex((entry) => entry.href.split("#")[0] === currentHref));
+    function readPanelPinned() {
+        try { return localStorage.getItem("library:panel-pinned") === "1"; } catch { return false; }
+    }
+    let panelPinned = $state(readPanelPinned());
+    function togglePanelPin() {
+        panelPinned = !panelPinned;
+        try { localStorage.setItem("library:panel-pinned", panelPinned ? "1" : "0"); } catch {}
+    }
+    // Match the current spine href to a TOC entry tolerantly: epubjs
+    // location hrefs and navigation hrefs can differ in leading path
+    // segments, so fall back from exact to suffix to basename matching.
+    let activeContentsIndex = $derived.by(() => {
+        if (!currentHref || contents.length === 0) return -1;
+        const href = decodeHref(currentHref.split("#")[0] || "");
+        const bySuffix = contents.findIndex((entry) => {
+            const eh = decodeHref(entry.href.split("#")[0] || "");
+            return eh === href || eh.endsWith(href) || href.endsWith(eh);
+        });
+        if (bySuffix >= 0) return bySuffix;
+        const base = href.split("/").pop() ?? "";
+        return contents.findIndex((entry) => (decodeHref(entry.href.split("#")[0] || "").split("/").pop() ?? "") === base);
+    });
     let bookmarks = $state<{ id?: number; cfi: string; label: string; percent: number }[]>([]);
     let annotations = $state<{ id: number; cfi_range: string; text: string; note: string; created_at: string }[]>([]);
     let searchQuery = $state("");
@@ -557,7 +578,7 @@
         if (!rendition || navigating) return;
         navigating = true;
         try {
-            await closePanel();
+            if (!panelPinned) await closePanel();
             rendition.resize(viewer?.clientWidth, viewer?.clientHeight);
             await rendition.display(target);
         } catch {
@@ -1308,9 +1329,14 @@
                     <div class="text-sm font-medium">{panelTitle}</div>
                     <div class="text-xs text-text-muted">{showPanel === "contents" ? `${contents.length} sections` : showPanel === "bookmarks" ? `${bookmarks.length} saved` : showPanel === "highlights" ? `${annotations.length} saved` : "Search all chapters"}</div>
                 </div>
-                <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" bind:this={panelCloseButton} onclick={closePanel}>
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-                </button>
+                <div class="flex items-center gap-1">
+                    <button class="p-1.5 rounded hover:bg-surface-3" class:bg-surface-3={panelPinned} class:text-text-primary={panelPinned} aria-pressed={panelPinned} aria-label={panelPinned ? "Unpin panel" : "Keep panel open"} title={panelPinned ? "Pinned — navigating keeps the panel open" : "Keep panel open when you navigate"} onclick={togglePanelPin}>
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill={panelPinned ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M9 4h6v5l3 3H6l3-3z" /><path d="M12 12v8" /></svg>
+                    </button>
+                    <button class="p-1.5 rounded hover:bg-surface-3" aria-label="Close panel" title="Close" bind:this={panelCloseButton} onclick={closePanel}>
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                    </button>
+                </div>
             </div>
             <div class="overflow-y-auto p-2">
                 {#if showPanel === "contents"}
