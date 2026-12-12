@@ -99,13 +99,32 @@
   const readable = $derived(ext === 'pdf' || ext === 'epub');
   const tags = $derived(item ? item.tags.split(',').map((t) => t.trim()).filter(Boolean) : []);
 
-  const lastSession = $derived(sessions.length > 0 ? sessions[0] : null);
+  // Brief opens with no pages read and under a minute logged are noise in
+  // the history list (they rendered as bare "9/26/2026 — 0m" rows).
+  const meaningfulSessions = $derived(sessions.filter((s) => (s.duration_seconds || 0) >= 60 || !!s.pages_read));
+  const lastSession = $derived(meaningfulSessions[0] ?? null);
+  const totalMinutes = $derived(Math.round(meaningfulSessions.reduce((sum, s) => sum + (s.duration_seconds || 0), 0) / 60));
+
+  function friendlyDate(iso: string) {
+    const date = new Date(iso);
+    return Number.isFinite(date.getTime())
+      ? date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+      : '';
+  }
 
   function relativeDay(iso: string) {
     const days = Math.round((Date.now() - new Date(iso).getTime()) / 86_400_000);
     if (days <= 0) return 'today';
     if (days === 1) return 'yesterday';
-    return `${days} days ago`;
+    if (days < 30) return `${days} days ago`;
+    return friendlyDate(iso);
+  }
+
+  function formatDuration(minutes: number) {
+    if (minutes < 60) return `${minutes}m`;
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest ? `${hours}h ${rest}m` : `${hours}h`;
   }
 
   function sessionSummary(session: ReadingSession | null) {
@@ -298,9 +317,10 @@
             {#if lastSession}
               <p class="mt-1.5 text-xs text-text-muted">Last read {relativeDay(lastSession.started_at)}{sessionSummary(lastSession) ? ` · ${sessionSummary(lastSession)}` : ''}</p>
             {/if}
+          {:else if meaningfulSessions.length > 0}
+            <p class="text-xs text-text-muted">Opened {relativeDay(meaningfulSessions[0].started_at)} · {formatDuration(totalMinutes)} read across {meaningfulSessions.length} session{meaningfulSessions.length === 1 ? '' : 's'} — no progress saved yet.</p>
           {:else}
-            <div class="progress-track h-1.5 w-full"><div class="progress-fill" style:width="0%"></div></div>
-            <p class="mt-1.5 text-xs text-text-muted">Not started — opening the reader begins a session.</p>
+            <p class="text-xs text-text-muted">Not started yet — opening the reader begins a session.</p>
           {/if}
 
           <!-- Manual progress lives behind a quiet disclosure -->
@@ -326,11 +346,12 @@
             </div>
           </details>
 
-          {#if sessions.length > 1}
+          {#if meaningfulSessions.length > 1}
             <div class="mt-3 border-t border-border pt-2">
-              {#each sessions.slice(1, 4) as s}
-                <div class="text-xs text-text-secondary">
-                  {new Date(s.started_at).toLocaleDateString()} — {Math.round((s.duration_seconds || 0) / 60)}m{#if s.pages_read} · {s.pages_read} pages{/if}
+              <p class="mb-1.5 text-[11px] uppercase tracking-wider text-text-muted">Earlier sessions</p>
+              {#each meaningfulSessions.slice(1, 4) as s}
+                <div class="py-0.5 text-xs text-text-secondary">
+                  {relativeDay(s.started_at)}{sessionSummary(s) ? ` — ${sessionSummary(s)}` : ''}
                 </div>
               {/each}
             </div>
@@ -339,8 +360,9 @@
 
         <!-- File facts -->
         <section class="border-b border-border p-4 text-xs text-text-muted">
-          <div class="break-all leading-relaxed" title={item.path}>{item.path}</div>
-          <div class="mt-0.5">{formatSize(item.size)} · added {new Date(item.added_at).toLocaleDateString()}</div>
+          <div class="break-words text-[13px] font-medium leading-snug text-text-primary" title={item.filename}>{item.filename}</div>
+          <div class="mt-1 break-all text-[11px] leading-relaxed" title={item.path}>{item.path}</div>
+          <div class="mt-1">{formatSize(item.size)} · added {friendlyDate(item.added_at)}</div>
           {#if item.doi || item.isbn || item.arxiv_id}
             <div class="mt-2 flex flex-wrap gap-1">
               {#if item.doi}<span class="rounded bg-surface-3 px-1.5 py-0.5 max-w-full break-all">DOI {item.doi}</span>{/if}
