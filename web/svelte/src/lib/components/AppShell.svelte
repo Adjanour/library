@@ -19,6 +19,16 @@ import { reducedMotion } from '$lib/motion';
   let sidebarCollapsed = $state(false);
   let resizing = $state(false);
   let theme = $state<'dark' | 'light'>('light');
+  let themeMode = $state<'system' | 'light' | 'dark'>('system');
+  function applyThemeMode(mode: 'system' | 'light' | 'dark') {
+    themeMode = mode;
+    if (mode === 'system') localStorage.removeItem('library-theme');
+    else localStorage.setItem('library-theme', mode);
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    theme = mode === 'system' ? (media.matches ? 'dark' : 'light') : mode;
+    document.documentElement.setAttribute('data-theme', theme);
+    window.dispatchEvent(new Event('library-theme-change'));
+  }
   let scanning = $state(false);
   const navigate = (path: string) => { void goto(path); };
   /** The desktop shell does not reliably exit with its window, so quit is explicit. */
@@ -59,9 +69,10 @@ import { reducedMotion } from '$lib/motion';
     else if (event.key === 'Escape' && showPalette) showPalette = false;
   }
   function toggleTheme() {
-    theme = theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('library-theme', theme);
+    // Three-way cycle: System -> explicit opposite -> other explicit -> System.
+    if (themeMode === 'system') applyThemeMode(theme === 'dark' ? 'light' : 'dark');
+    else if (themeMode === 'light') applyThemeMode('dark');
+    else applyThemeMode('system');
   }
   function toggleSidebar() {
     sidebarCollapsed = !sidebarCollapsed;
@@ -88,6 +99,7 @@ import { reducedMotion } from '$lib/motion';
     sidebarCollapsed = localStorage.getItem('library-sidebar-collapsed') === '1';
     const savedTheme = localStorage.getItem('library-theme');
     const media = window.matchMedia('(prefers-color-scheme: dark)');
+    themeMode = savedTheme === 'dark' || savedTheme === 'light' ? savedTheme : 'system';
     theme = savedTheme === 'dark' || savedTheme === 'light'
       ? savedTheme
       : (media.matches ? 'dark' : 'light');
@@ -96,9 +108,11 @@ import { reducedMotion } from '$lib/motion';
       if (localStorage.getItem('library-theme')) return;
       theme = event.matches ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', theme);
+      window.dispatchEvent(new Event('library-theme-change'));
     };
     const syncThemeFromSetting = () => {
       const saved = localStorage.getItem('library-theme');
+      themeMode = saved === 'dark' || saved === 'light' ? saved : 'system';
       theme = saved === 'dark' || saved === 'light'
         ? saved
         : (media.matches ? 'dark' : 'light');
@@ -140,7 +154,7 @@ import { reducedMotion } from '$lib/motion';
           in:fly={{ y: 12, duration: reducedMotion() ? 0 : 260, easing: cubicOut }}
           out:fade={{ duration: reducedMotion() ? 0 : 120 }}
         >
-          <SurfaceHeader {title} {isCatalog} {theme} {sidebarCollapsed} {scanning} onToggleTheme={toggleTheme} onToggleSidebar={toggleSidebar} onScan={scanLibrary} onQuit={quitApp} onOpenPalette={() => (showPalette = true)} modLabel={isMac ? '⌘' : 'Ctrl'} />
+          <SurfaceHeader {title} {isCatalog} {theme} {themeMode} {sidebarCollapsed} {scanning} onToggleTheme={toggleTheme} onToggleSidebar={toggleSidebar} onScan={scanLibrary} onQuit={quitApp} onOpenPalette={() => (showPalette = true)} modLabel={isMac ? '⌘' : 'Ctrl'} />
           {#if isCatalog}
             <!-- The catalog lays itself out: filters stay put, only the list scrolls. -->
             <div class="min-h-0 flex-1 overflow-hidden">{@render children()}</div>

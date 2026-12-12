@@ -322,9 +322,20 @@
         black: { bg: "#090909", fg: "#e2e2e2" },
     };
 
+    let appDark = $state(false);
+    let themeMedia: MediaQueryList | null = null;
+    function syncAppTheme() {
+        // The shell unmounts on the reader route, so resolve the app
+        // appearance here: stored preference wins, otherwise follow the OS.
+        let stored: string | null = null;
+        try { stored = localStorage.getItem("library-theme"); } catch {}
+        appDark = stored === "dark" ? true : stored === "light" ? false : window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = appDark ? "dark" : "light";
+        if (!isPdf && settings.theme === "auto") applyTheme();
+    }
     function effectiveTheme(): "light" | "sepia" | "dark" | "black" {
         if (settings.theme !== "auto") return settings.theme;
-        return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+        return appDark ? "dark" : "light";
     }
 
     // Chapter labels: prefer the table-of-contents title for the current
@@ -917,6 +928,10 @@
         renditionProfile = profile;
         profile?.stage("mounted");
         window.addEventListener("keydown", onKey);
+        syncAppTheme();
+        window.addEventListener("library-theme-change", syncAppTheme);
+        themeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+        themeMedia.addEventListener("change", syncAppTheme);
         // Saved position loads in parallel with settings and the archive
         // open below, instead of serially after the spine is ready.
         const positionPromise = queryClient
@@ -1093,6 +1108,8 @@
         mounted = false;
         if (chromeTimer) clearTimeout(chromeTimer);
         window.removeEventListener("keydown", onKey);
+        window.removeEventListener("library-theme-change", syncAppTheme);
+        themeMedia?.removeEventListener("change", syncAppTheme);
         if (heartbeatTimer) clearInterval(heartbeatTimer);
         if (heartbeatHandler) document.removeEventListener("visibilitychange", heartbeatHandler);
         if (idleTimer) clearTimeout(idleTimer);

@@ -10,10 +10,17 @@
   let motionMode = $state<MotionMode>('system');
 
   onMount(() => {
+    const syncThemeMode = () => {
+      const saved = localStorage.getItem('library-theme');
+      themeMode = saved === 'dark' || saved === 'light' ? saved : 'system';
+    };
+    syncThemeMode();
+    window.addEventListener('library-theme-change', syncThemeMode);
     const savedTheme = localStorage.getItem('library-theme');
     themeMode = savedTheme === 'dark' || savedTheme === 'light' ? savedTheme : 'system';
     const savedMotion = localStorage.getItem('library-motion');
     motionMode = savedMotion === 'reduced' || savedMotion === 'full' ? savedMotion : 'system';
+    return () => window.removeEventListener('library-theme-change', syncThemeMode);
   });
 
   function setTheme(mode: ThemeMode) {
