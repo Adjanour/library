@@ -11,10 +11,13 @@
     saveReaderPreferences,
   } from '$lib/readerPreferences';
 
-  let { settings, onClose, onSave, onSaveReading, embedded = false, initialSection = 'library', hideHeader = false }: {
+  let { settings, onClose, onSave, onSavePageSize, onSaveReading, embedded = false, initialSection = 'library', hideHeader = false }: {
     settings: AppSettings;
     onClose?: () => void;
     onSave: (directories: string[], pageSize: number) => Promise<void>;
+    // Page size is a display preference: it saves immediately on change,
+    // with no rescan. Only folder changes go through onSave + rescan.
+    onSavePageSize?: (pageSize: number) => Promise<void>;
     onSaveReading: (preferences: typeof DEFAULT_READER_PREFERENCES) => Promise<void>;
     embedded?: boolean;
     initialSection?: 'library' | 'reading' | 'about';
@@ -30,7 +33,24 @@
   let error = $state('');
   let readingSaved = $state(false);
   let savingReading = $state(false);
+  let pageSizeSaved = $state(false);
   let readerPreferences = $state({ ...DEFAULT_READER_PREFERENCES });
+  const foldersDirty = $derived(JSON.stringify(directories) !== JSON.stringify(settings.scan_directories));
+  let pageSizeNoteTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function changePageSize(value: number) {
+    catalogPageSize = value;
+    pageSizeSaved = false;
+    if (!onSavePageSize) return;
+    try {
+      await onSavePageSize(value);
+      pageSizeSaved = true;
+      if (pageSizeNoteTimer) clearTimeout(pageSizeNoteTimer);
+      pageSizeNoteTimer = setTimeout(() => { pageSizeSaved = false; }, 2500);
+    } catch {
+      error = 'Could not save books per page.';
+    }
+  }
 
   onMount(() => {
     directories = [...settings.scan_directories];
@@ -140,7 +160,8 @@
             <p class="mt-1 text-sm leading-5 text-text-secondary">How many books All Library shows per page.</p>
             <div class="mt-4 flex max-w-3xl items-center justify-between rounded-xl border border-border bg-surface-1 px-4 py-3 text-sm">
               <label for="catalog-page-size">Books per page</label>
-              <select id="catalog-page-size" class="rounded-lg border border-border bg-surface-2 px-3 py-2" bind:value={catalogPageSize}>
+              <span class="text-xs text-text-muted" role="status">{pageSizeSaved ? 'Saved' : 'Applies instantly'}</span>
+              <select id="catalog-page-size" class="rounded-lg border border-border bg-surface-2 px-3 py-2" value={catalogPageSize} onchange={(event) => void changePageSize(Number(event.currentTarget.value))}>
                 {#each [12, 24, 36, 48, 60, 96] as value}<option value={value}>{value}</option>{/each}
               </select>
             </div>
@@ -199,9 +220,9 @@
 
       {#if section === 'library'}
         <footer class="min-h-16 shrink-0 border-t border-border px-6 py-3 flex items-center gap-3" class:mt-auto={!embedded}>
-          {#if error}<p class="min-w-0 flex-1 text-xs text-error">{error}</p>{:else}<div class="flex-1"></div>{/if}
+          {#if error}<p class="min-w-0 flex-1 text-xs text-error">{error}</p>{:else if foldersDirty}<p class="min-w-0 flex-1 text-xs text-text-muted">Unsaved folder changes</p>{:else}<div class="flex-1"></div>{/if}
            {#if onClose}<button class="rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-2" onclick={onClose}>Cancel</button>{/if}
-          <button class="ui-button-primary px-4 py-2 text-sm" disabled={saving} onclick={save}>{saving ? 'Saving…' : 'Save & rescan'}</button>
+          <button class="ui-button-primary px-4 py-2 text-sm disabled:opacity-40" disabled={saving || !foldersDirty} onclick={save}>{saving ? 'Saving…' : 'Save folders & rescan'}</button>
         </footer>
       {:else if section === 'reading'}
         <footer class="min-h-16 shrink-0 border-t border-border px-6 py-3 flex items-center gap-3">

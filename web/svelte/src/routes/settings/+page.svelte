@@ -30,6 +30,15 @@
     onSuccess: async () => { await Promise.all([invalidate.scan(), $settingsQuery.refetch()]); },
   });
 
+  // Books per page is a display preference — persist it immediately
+  // against the saved folder list, without rescanning the library.
+  async function savePageSize(pageSize: number) {
+    const current = $settingsQuery.data;
+    if (!current) return;
+    await api.updateSettings({ scan_directories: current.scan_directories, catalog_page_size: pageSize });
+    await $settingsQuery.refetch();
+  }
+
   async function save(directories: string[], pageSize: number) {
     try {
       await $saveMutation.mutateAsync({ directories, pageSize });
@@ -141,6 +150,7 @@
             hideHeader
             initialSection={section === 'about' ? 'about' : section}
             onSave={save}
+            onSavePageSize={savePageSize}
             onSaveReading={async (prefs: Parameters<typeof api.updateReadingPreferences>[0]) => { await api.updateReadingPreferences(prefs); toast('Reading preferences saved'); }}
           />
           {/key}
