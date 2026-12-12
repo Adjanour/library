@@ -47,6 +47,8 @@
     let viewer = $state<HTMLDivElement>();
     let rendition: any = null;
     let book: any = null;
+    let renditionProfile: any = null;
+    let activeMethod: EpubRenditionMethod = "write";
     let ready = $state(false);
     let locationsReady = $state(false);
     let loading = $state(true);
@@ -661,21 +663,123 @@
         const t = THEMES[effectiveTheme()];
         if (viewer) viewer.style.background = t.bg;
     }
+    // epubjs binds the view manager once at renderTo time (from the
+    // "manager" option): the default manager shows one section at a time,
+    // while "continuous" appends/prepends sections as you scroll so the
+    // whole book scrolls. updateLayout() cannot swap managers, so flow
+    // and spread changes recreate the rendition at the current CFI.
+    function buildRendition(method: EpubRenditionMethod) {
+        if (!book || !viewer) throw new Error("Reader is not ready to render.");
+        viewer.replaceChildren();
+        const candidate = book.renderTo(viewer, {
+            width: "100%",
+            height: "100%",
+            method,
+            spread: settings.flow === "paginated" ? settings.spread : "none",
+            flow: settings.flow,
+            manager: settings.flow === "scrolled" ? "continuous" : "default",
+        });
+        rendition = candidate;
+        registerAllThemes();
+        candidate.themes.select(effectiveTheme());
+        candidate.on("relocated", (location: any) => {
+            if (!mounted || rendition !== candidate) return;
+            note("relocated");
+            renditionProfile?.stage("first location resolved");
+            const start = location?.start;
+            if (!start?.cfi) return;
+            atEnd = location.end?.bin === 1;
+            const section = book.sections.get(start.href ?? 0);
+            const chapterProgress = (start.displayed?.page?.index ?? 0) / (start.displayed?.total || 1);
+            currentPercent = atEnd ? 100 : Math.min(99, Math.round(
+                (start.percentage ?? ((section?.index ?? 0) + chapterProgress) / book.sections.size) * 100,
+            ));
+            const nextCfi = location?.start?.cfi || "";
+            if (currentCfi !== nextCfi) pendingHighlight = null;
+            currentCfi = nextCfi;
+            currentHref = start.href?.split("#")[0] || "";
+            currentChapter = tocLabelForHref(currentHref);
+            if (!currentChapter) {
+                const hrefForFallback = currentHref;
+                const loadedDoc = (section as any)?.document;
+                currentChapter = headingLabelFromDoc(loadedDoc) || prettifyFileLabel(currentHref);
+                if (!headingLabelFromDoc(loadedDoc) && section?.load) {
+                    section.load().then((doc: any) => {
+                        if (!mounted || rendition !== candidate || currentHref !== hrefForFallback) return;
+                        const heading = headingLabelFromDoc(doc);
+                        if (heading) currentChapter = heading;
+                    }).catch(() => {});
+                }
+            }
+            queueProgressSync();
+        });
+        candidate.on("rendered", () => {
+            if (mounted && rendition === candidate) {
+                note("rendered");
+                renditionProfile?.stage("first chapter rendered");
+            }
+        });
+        candidate.on("selected", (cfiRange: string, contents: any) => {
+            if (!mounted || rendition !== candidate) return;
+            const text = contents.window?.getSelection()?.toString().trim();
+            if (text) pendingHighlight = { location: cfiRange, text };
+        });
+        candidate.on("keydown", onKey);
+        try { candidate.hooks.content.register(() => note("rendition-content")); } catch {}
+        // Declare the app fonts inside every book iframe,
+        // otherwise chosen families silently fall back.
+        try {
+            candidate.hooks.content.register((contents: any) => {
+                const faces: [string, string, string, string][] = [
+                    ["library-fonts-plex-400", "'IBM Plex Serif'", plexSerif400Url, "400"],
+                    ["library-fonts-plex-400-italic", "'IBM Plex Serif'", plexSerif400ItalicUrl, "400 italic"],
+                    ["library-fonts-plex-500", "'IBM Plex Serif'", plexSerif500Url, "500"],
+                    ["library-fonts-plex-600", "'IBM Plex Serif'", plexSerif600Url, "600"],
+                    ["library-fonts-plex-500-italic", "'IBM Plex Serif'", plexSerif500ItalicUrl, "500 italic"],
+                    ["library-fonts-plex-600-italic", "'IBM Plex Serif'", plexSerif600ItalicUrl, "600 italic"],
+                    ["library-fonts-newsreader-400", "'Newsreader'", newsreader400Url, "400"],
+                    ["library-fonts-newsreader-400-italic", "'Newsreader'", newsreader400ItalicUrl, "400 italic"],
+                    ["library-fonts-newsreader-500", "'Newsreader'", newsreader500Url, "500"],
+                    ["library-fonts-newsreader-600", "'Newsreader'", newsreader600Url, "600"],
+                    ["library-fonts-inter-400", "Inter", inter400Url, "400"],
+                    ["library-fonts-inter-500", "Inter", inter500Url, "500"],
+                    ["library-fonts-inter-600", "Inter", inter600Url, "600"],
+                ];
+                for (const [key, family, url, weight] of faces) {
+                    const [w, style = "normal"] = weight.split(" ");
+                    contents.appendStylesheet(key, {
+                        "@font-face": {
+                            "font-family": family,
+                            src: `url(${url}) format('woff2')`,
+                            "font-weight": w,
+                            "font-style": style,
+                        },
+                    }).catch(() => {});
+                }
+            });
+        } catch {}
+        return candidate;
+    }
+
     async function applyReadingLayout() {
-        if (!rendition || navigating) return;
+        if (!rendition || navigating || !book) return;
         navigating = true;
         const location = currentCfi || 0;
+        const previous = rendition;
         try {
-            rendition.clear();
-            rendition.updateLayout({
-                flow: settings.flow,
-                spread: settings.flow === "paginated" ? settings.spread : "none",
-            });
-            await tick();
-            rendition.resize(viewer?.clientWidth, viewer?.clientHeight);
-            await rendition.display(location);
+            // Destroy before rebuilding: epubjs nulls its viewport on
+            // destroy, so the old rendition must be fully torn down
+            // (and unreferenced) before its DOM is replaced.
+            try { previous.destroy(); } catch {}
+            if (rendition === previous) rendition = null;
+            const candidate = buildRendition(activeMethod);
+            for (const annotation of annotations) addHighlight(annotation.cfi_range, annotation.text);
+            await candidate.display(location);
+            applyTheme();
         } catch {
-            readerMessage = "Could not update the reading layout.";
+            let restored = false;
+            try { if (rendition) { await rendition.display(0); restored = true; } } catch {}
+            if (!restored) readerMessage = "Could not update the reading layout. Reopen the book to continue.";
         } finally {
             navigating = false;
         }
@@ -780,6 +884,7 @@
     onMount(async () => {
         if (!isPdf) markPerformanceWorkflow("EPUB open");
         const profile = isPdf ? null : startPerformanceJourney("epub");
+        renditionProfile = profile;
         profile?.stage("mounted");
         window.addEventListener("keydown", onKey);
         // Saved position loads in parallel with settings and the archive
@@ -877,96 +982,7 @@
                             : {}),
                     });
                 },
-                create: (method: EpubRenditionMethod) => {
-                    viewerElement.replaceChildren();
-                    const candidate = book.renderTo(viewerElement, {
-                        width: "100%",
-                        height: "100%",
-                        method,
-                        spread: settings.flow === "paginated" ? settings.spread : "none",
-                        flow: settings.flow,
-                    });
-                    rendition = candidate;
-                    registerAllThemes();
-                    candidate.themes.select(effectiveTheme());
-                    candidate.on("relocated", (location: any) => {
-                        if (!mounted || rendition !== candidate) return;
-                        note("relocated");
-                        profile?.stage("first location resolved");
-                        const start = location?.start;
-                        if (!start?.cfi) return;
-                        atEnd = location.end?.bin === 1;
-                        const section = book.sections.get(start.href ?? 0);
-                        const chapterProgress = (start.displayed?.page?.index ?? 0) / (start.displayed?.total || 1);
-                        currentPercent = atEnd ? 100 : Math.min(99, Math.round(
-                            (start.percentage ?? ((section?.index ?? 0) + chapterProgress) / book.sections.size) * 100,
-                        ));
-                        const nextCfi = location?.start?.cfi || "";
-                        if (currentCfi !== nextCfi) pendingHighlight = null;
-                        currentCfi = nextCfi;
-                        currentHref = start.href?.split("#")[0] || "";
-                        currentChapter = tocLabelForHref(currentHref);
-                        if (!currentChapter) {
-                            const hrefForFallback = currentHref;
-                            const loadedDoc = (section as any)?.document;
-                            currentChapter = headingLabelFromDoc(loadedDoc) || prettifyFileLabel(currentHref);
-                            if (!headingLabelFromDoc(loadedDoc) && section?.load) {
-                                section.load().then((doc: any) => {
-                                    if (!mounted || rendition !== candidate || currentHref !== hrefForFallback) return;
-                                    const heading = headingLabelFromDoc(doc);
-                                    if (heading) currentChapter = heading;
-                                }).catch(() => {});
-                            }
-                        }
-                        queueProgressSync();
-                    });
-                    candidate.on("rendered", () => {
-                        if (mounted && rendition === candidate) {
-                            note("rendered");
-                            profile?.stage("first chapter rendered");
-                        }
-                    });
-                    candidate.on("selected", (cfiRange: string, contents: any) => {
-                        if (!mounted || rendition !== candidate) return;
-                        const text = contents.window?.getSelection()?.toString().trim();
-                        if (text) pendingHighlight = { location: cfiRange, text };
-                    });
-                    candidate.on("keydown", onKey);
-                    try { candidate.hooks.content.register(() => note("rendition-content")); } catch {}
-                    // Declare the app fonts inside every book iframe,
-                    // otherwise chosen families silently fall back.
-                    try {
-                        candidate.hooks.content.register((contents: any) => {
-                            const faces: [string, string, string, string][] = [
-                                ["library-fonts-plex-400", "'IBM Plex Serif'", plexSerif400Url, "400"],
-                                ["library-fonts-plex-400-italic", "'IBM Plex Serif'", plexSerif400ItalicUrl, "400 italic"],
-                                ["library-fonts-plex-500", "'IBM Plex Serif'", plexSerif500Url, "500"],
-                                ["library-fonts-plex-600", "'IBM Plex Serif'", plexSerif600Url, "600"],
-                                ["library-fonts-plex-500-italic", "'IBM Plex Serif'", plexSerif500ItalicUrl, "500 italic"],
-                                ["library-fonts-plex-600-italic", "'IBM Plex Serif'", plexSerif600ItalicUrl, "600 italic"],
-                                ["library-fonts-newsreader-400", "'Newsreader'", newsreader400Url, "400"],
-                                ["library-fonts-newsreader-400-italic", "'Newsreader'", newsreader400ItalicUrl, "400 italic"],
-                                ["library-fonts-newsreader-500", "'Newsreader'", newsreader500Url, "500"],
-                                ["library-fonts-newsreader-600", "'Newsreader'", newsreader600Url, "600"],
-                                ["library-fonts-inter-400", "Inter", inter400Url, "400"],
-                                ["library-fonts-inter-500", "Inter", inter500Url, "500"],
-                                ["library-fonts-inter-600", "Inter", inter600Url, "600"],
-                            ];
-                            for (const [key, family, url, weight] of faces) {
-                                const [w, style = "normal"] = weight.split(" ");
-                                contents.appendStylesheet(key, {
-                                    "@font-face": {
-                                        "font-family": family,
-                                        src: `url(${url}) format('woff2')`,
-                                        "font-weight": w,
-                                        "font-style": style,
-                                    },
-                                }).catch(() => {});
-                            }
-                        });
-                    } catch {}
-                    return candidate;
-                },
+                create: (method: EpubRenditionMethod) => buildRendition(method),
                 display: async (candidate, method) => {
                     loadingStage = savedPosition ? "Restoring position…" : "Opening first page…";
                     try {
@@ -986,6 +1002,7 @@
                 },
             });
             rendition = opened.rendition;
+            activeMethod = opened.method;
             for (const annotation of annotations) addHighlight(annotation.cfi_range, annotation.text);
             // NOTE: this @intity/epub-js fork has no book.ready promise
             // (the original epubjs does) — navigation is awaited explicitly.
@@ -1035,7 +1052,9 @@
         }
 
         resizeObserver = new ResizeObserver(() => {
-            rendition?.resize(viewer?.clientWidth, viewer?.clientHeight);
+            // A destroyed rendition has no viewport; never let a stale
+            // resize callback surface as a page error during layout switches.
+            try { rendition?.resize(viewer?.clientWidth, viewer?.clientHeight); } catch {}
         });
         resizeObserver.observe(viewer);
     });
