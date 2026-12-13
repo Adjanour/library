@@ -889,6 +889,13 @@
                     label = tocLabelForHref(href);
                 }
             }
+            if (!label && book?.sections?.size) {
+                // Locations not generated yet: estimate by section fraction
+                // so the preview still names a chapter near the target.
+                const sectionIndex = Math.round((percent / 100) * (book.sections.size - 1));
+                const href = book.sections?.get?.(sectionIndex)?.href ?? "";
+                label = tocLabelForHref(href);
+            }
         } catch {}
         scrubPreview = label ? `${label} · ${percent}%` : `${percent}%`;
     }
