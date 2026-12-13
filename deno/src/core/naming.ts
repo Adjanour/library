@@ -42,7 +42,13 @@ export function looksLikeAuthor(segment: string): boolean {
   if (AUTHOR_SUBTITLE_NOUNS.test(s)) return false;
   // Subtitle prose usually carries lowercase stop words between its words;
   // author lists are name tokens, initials, and separators like "and"/"&".
-  if (/\b(the|of|with|for|in|on|to|from|by|at|a|an)\b/i.test(s)) return false;
+  // Single-letter tokens are initials ("A. M. Turing"), not articles.
+  const stopwordText = s
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((word) => word.replace(/[^a-z]/g, "").length > 1)
+    .join(" ");
+  if (/\b(the|of|with|for|in|on|to|from|by|at|an)\b/.test(stopwordText)) return false;
   const words = s.split(/\s+/);
   if (words.length > 12) return false;
   return true;
@@ -122,16 +128,20 @@ export function extractAuthors(filename: string): string {
   if (split.authors) return split.authors;
   const matches = [...filename.matchAll(AUTHOR_PARENS)];
   if (matches.length > 0) {
-    // Parenthesized filename text is usually a series/publisher/place, not
-    // an author — only accept candidates that look like a person's name
-    // (multi-token, author-shaped) to avoid junk like "For Software
-    // Engineering" or "1997" being stored as the author.
+    // Parenthesized groups are a legacy author signal ("(John) and (Jane)",
+    // "(Gang of Four)"), but junk also appears there ("(1997)",
+    // "(For Software Engineering)"). Reject pure numbers, placeholder
+    // tokens, and candidates led by a stop word; keep everything else.
+    const stopLead = new Set(["the", "a", "an", "of", "for", "in", "on", "at", "to", "from", "by", "with"]);
     const authors = matches
       .map((m) => m[1])
-      .filter((c): c is string =>
-        !!c && c.length > 3 && !c.includes(".") && !/unknown author/i.test(c) &&
-        c.trim().split(/\s+/).length >= 2 && looksLikeAuthor(c)
-      );
+      .filter((c): c is string => {
+        if (!c || c.length <= 3 || c.includes(".") || /unknown author/i.test(c)) return false;
+        const trimmed = c.trim();
+        if (/^\d+$/.test(trimmed) || NON_AUTHOR_TOKENS.has(trimmed.toLowerCase())) return false;
+        const firstWord = (trimmed.split(/\s+/)[0] ?? "").toLowerCase().replace(/[^a-z]/g, "");
+        return !(firstWord.length > 1 && stopLead.has(firstWord));
+      });
     if (authors.length > 0) return authors.join(", ");
   }
   return "";
