@@ -35,6 +35,16 @@ import {
 } from "./application/settings.ts";
 import { scanDirectory } from "./scanner.ts";
 import { FilesService } from "./application/files.ts";
+import {
+  clearCloudConfig,
+  defaultSecretsPath,
+  loadCloudConfig,
+  publicCloudStatus,
+  saveCloudConfig,
+  testCloudConnection,
+  uploadMissingBlobs,
+  type CloudConfig,
+} from "./application/cloud.ts";
 import { ThumbnailService } from "./application/thumbnails.ts";
 import { extractDocumentContent } from "./content.ts";
 import { enrichItem } from "./application/enrichment.ts";
@@ -322,6 +332,70 @@ app.put("/api/settings", async (c) => {
     platform: Deno.build.os,
     version: APP_VERSION,
   });
+});
+
+function cloudConfigFromInput(body: unknown): { config: CloudConfig } | { error: string } {
+  if (!body || typeof body !== "object") return { error: "Request body must be an object." };
+  const record = body as Record<string, unknown>;
+  const text = (key: string) => (typeof record[key] === "string" ? (record[key] as string).trim() : "");
+  const bucket = text("bucket");
+  const accessKeyId = text("accessKeyId");
+  const secretAccessKey = text("secretAccessKey");
+  const accountId = text("accountId");
+  const endpointInput = text("endpoint").replace(/\/$/, "");
+  const endpoint = endpointInput || (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : "");
+  if (!bucket) return { error: "Bucket name is required." };
+  if (!/^[a-z0-9][a-z0-9.-]{1,61}$/.test(bucket)) return { error: "Bucket names use lowercase letters, numbers, dots, and hyphens (3–63 characters)." };
+  if (!accessKeyId) return { error: "Access Key ID is required." };
+  if (secretAccessKey.length < 8) return { error: "Secret Access Key looks too short — paste the full secret from your R2 token." };
+  if (!endpoint) return { error: "Account ID (or a custom endpoint) is required." };
+  try {
+    new URL(endpoint);
+  } catch {
+    return { error: "Endpoint is not a valid URL." };
+  }
+  return { config: { endpoint, bucket, accessKeyId, secretAccessKey, region: text("region") || "auto" } };
+}
+
+app.get("/api/settings/cloud", async () => {
+  return Response.json(publicCloudStatus(await loadCloudConfig(db)));
+});
+
+app.post("/api/settings/cloud/test", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  let config: CloudConfig | null = null;
+  if (body && typeof body === "object" && Object.keys(body as object).length > 0) {
+    const parsed = cloudConfigFromInput(body);
+    if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
+    config = parsed.config;
+  } else {
+    config = await loadCloudConfig(db);
+  }
+  if (!config) return Response.json({ error: "No cloud configuration to test yet — paste your R2 details first." }, { status: 400 });
+  const result = await testCloudConnection(config);
+  return Response.json(result, { status: result.ok ? 200 : 400 });
+});
+
+app.put("/api/settings/cloud", async (c) => {
+  const parsed = cloudConfigFromInput(await c.req.json().catch(() => null));
+  if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
+  const test = await testCloudConnection(parsed.config);
+  if (!test.ok) return Response.json({ error: test.message }, { status: 400 });
+  await saveCloudConfig(db, defaultSecretsPath(), parsed.config);
+  return Response.json({ ...publicCloudStatus({ ...parsed.config, source: "settings" }), latencyMs: test.latencyMs });
+});
+
+app.delete("/api/settings/cloud", async () => {
+  await clearCloudConfig(db);
+  return Response.json({ configured: false, source: null });
+});
+
+app.post("/api/cloud/sync", async () => {
+  const config = await loadCloudConfig(db);
+  if (!config) return Response.json({ error: "Cloud storage is not connected." }, { status: 400 });
+  const managed = db.getAllItems().filter((item) => item.managed && !item.ignored && item.content_hash);
+  const summary = await uploadMissingBlobs(config, managed);
+  return Response.json(summary, { status: summary.error ? 502 : 200 });
 });
 
 app.put("/api/settings/managed-library", async (c) => {

@@ -136,6 +136,39 @@ export interface AppSettings {
   managed_library_root?: string;
 }
 
+export interface CloudStatus {
+  configured: boolean;
+  source: 'env' | 'settings' | null;
+  bucket?: string;
+  endpointHost?: string;
+  region?: string;
+  accessKeyHint?: string;
+  latencyMs?: number;
+}
+
+export interface CloudTestResult {
+  ok: boolean;
+  status: number;
+  latencyMs: number;
+  message: string;
+}
+
+export interface CloudConnectInput {
+  accountId?: string;
+  endpoint?: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  region?: string;
+}
+
+export interface CloudSyncSummary {
+  uploaded: number;
+  alreadyPresent: number;
+  bytesUploaded: number;
+  error?: string;
+}
+
 export interface OrganizationEntry {
   id: number; batch_id: string; item_id: number; selected: number; status: string;
   work_type: 'book' | 'paper' | 'thesis' | 'needs_review'; destination_path: string;
@@ -225,7 +258,16 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
 }
 
 async function checked(res: Response): Promise<Response> {
-  if (!res.ok) throw httpStatusError(res.status, res.statusText);
+  if (!res.ok) {
+    const error = httpStatusError(res.status, res.statusText);
+    // Surface the server's own explanation when it sent one (validation
+    // failures, cloud connection errors) instead of a generic status line.
+    try {
+      const body = await res.clone().json() as { error?: unknown };
+      if (typeof body?.error === 'string' && body.error.trim()) error.message = body.error;
+    } catch { /* non-JSON error body: keep the generic message */ }
+    throw error;
+  }
   return res;
 }
 
@@ -313,6 +355,11 @@ export const api = {
   applyOrganization: (id: string, itemIDs: number[]) => post<{ applied: number; skipped: number; errors: string[] }>(`/api/organization/${id}/apply`, { item_ids: itemIDs }),
   epubDiagnostic: (payload: Record<string, unknown>) => post<{ ok: true }>('/api/diagnostics/epub', payload),
   updateReadingPreferences: (preferences: ReaderPreferences) => put<ReaderPreferences>('/api/settings/reading', preferences),
+  cloudStatus: (signal?: AbortSignal) => get<CloudStatus>('/api/settings/cloud', signal),
+  testCloud: (input: CloudConnectInput) => post<CloudTestResult>('/api/settings/cloud/test', input),
+  connectCloud: (input: CloudConnectInput) => put<CloudStatus>('/api/settings/cloud', input),
+  disconnectCloud: () => del<CloudStatus>('/api/settings/cloud'),
+  syncCloud: () => post<CloudSyncSummary>('/api/cloud/sync', {}),
   quit: () => post<{ status: string }>('/api/quit'),
   tags: (signal?: AbortSignal) => get<TagCount[]>('/api/tags', signal),
   purposes: (signal?: AbortSignal) => get<TagCount[]>('/api/purposes', signal),

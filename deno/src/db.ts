@@ -568,6 +568,10 @@ export class DB {
     `).run(key, value);
   }
 
+  deleteSetting(key: string): void {
+    this.conn.prepare("DELETE FROM app_settings WHERE key = ?").run(key);
+  }
+
   getItem(id: number): Result<Item, AppError<"NOT_FOUND" | "DATABASE">> {
     try {
       const row = this.conn.prepare("SELECT * FROM items WHERE id = ?").get(

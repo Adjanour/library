@@ -2,6 +2,7 @@
   import SettingsPanel from '$lib/components/SettingsPanel.svelte';
   import GeneralSettings from '$lib/components/GeneralSettings.svelte';
   import ShortcutsPanel from '$lib/components/ShortcutsPanel.svelte';
+  import CloudSettings from '$lib/components/CloudSettings.svelte';
   import { DIAGNOSTICS_BUILT_IN, diagnosticsState } from '$lib/features.svelte';
   import type { Component } from 'svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
@@ -12,7 +13,7 @@
   import { runtimeQueries } from '$lib/runtimeQueries';
   import { toast } from '$lib/toast.svelte';
 
-  type Section = 'general' | 'library' | 'reading' | 'diagnostics' | 'shortcuts' | 'about';
+  type Section = 'general' | 'library' | 'reading' | 'cloud' | 'diagnostics' | 'shortcuts' | 'about';
 
   const settingsQuery = createQuery(runtimeQueries.settings());
   const settings = $derived($settingsQuery.data ?? null as AppSettings | null);
@@ -53,6 +54,7 @@
     { id: 'general', label: 'General' },
     { id: 'library', label: 'Library' },
     { id: 'reading', label: 'Reading' },
+    { id: 'cloud', label: 'Cloud' },
     ...(diagnosticsState.enabled ? [{ id: 'diagnostics' as Section, label: 'Diagnostics' }] : []),
     { id: 'shortcuts', label: 'Shortcuts' },
     { id: 'about', label: 'About' },
@@ -77,6 +79,8 @@
       <path d="M2 4.8A1.8 1.8 0 0 1 3.8 3h2.9l1.6 2h4.9c1 0 1.8.8 1.8 1.8v5.4A1.8 1.8 0 0 1 13.2 14H3.8A1.8 1.8 0 0 1 2 12.2z" />
     {:else if name === 'reading'}
       <path d="M8 13.5C6.6 12.4 4.7 11.9 2.5 12.1V3.6c2.2-.2 4.1.3 5.5 1.4 1.4-1.1 3.3-1.6 5.5-1.4v8.5c-2.2-.2-4.1.3-5.5 1.4z" /><path d="M8 5v8.5" />
+    {:else if name === 'cloud'}
+      <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
     {:else if name === 'diagnostics'}
       <path d="M2 8h2.8l1.8-3.8 3 7.6L11.4 8H14" />
     {:else if name === 'shortcuts'}
@@ -113,6 +117,8 @@
     {#if section === 'general'}
       <h2 class="text-base font-medium">General</h2>
       <div class="mt-4"><GeneralSettings /></div>
+    {:else if section === 'cloud'}
+      <CloudSettings />
     {:else if section === 'diagnostics'}
       {#if diagnosticsState.enabled}
         {#if DiagnosticsPanel}

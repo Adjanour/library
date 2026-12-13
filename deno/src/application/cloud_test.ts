@@ -1,9 +1,16 @@
 import {
+  clearCloudConfig,
   cloudConfigFromEnv,
   diffManifest,
+  loadCloudConfig,
   manifestFromItems,
+  parseListObjectsXml,
+  publicCloudStatus,
+  saveCloudConfig,
   signS3Request,
+  testCloudConnection,
 } from "./cloud.ts";
+import { DB } from "../db.ts";
 import type { Item } from "../types.ts";
 
 function assert(condition: boolean, label: string) {
@@ -41,6 +48,69 @@ Deno.test("cloud: config requires all R2 env vars", () => {
   assertEq(cloudConfigFromEnv(() => undefined), null, "no env, no cloud");
   const partial = cloudConfigFromEnv((key) => (key === "LIBRARY_R2_BUCKET" ? "books" : undefined));
   assertEq(partial, null, "partial env still disabled");
+});
+
+Deno.test("cloud: ListObjects XML parsing handles truncation tokens", () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult><Name>library-blobs</Name><Prefix>blobs/</Prefix><KeyCount>2</KeyCount>
+<Contents><Key>blobs/sha256/ab/abcdef0123</Key><Size>100</Size></Contents>
+<Contents><Key>blobs/sha256/12/1234567890</Key><Size>50</Size></Contents>
+<IsTruncated>true</IsTruncated><NextContinuationToken>tok/en+abc=</NextContinuationToken></ListBucketResult>`;
+  const parsed = parseListObjectsXml(xml);
+  assertEq(parsed.keys, ["blobs/sha256/ab/abcdef0123", "blobs/sha256/12/1234567890"], "keys");
+  assertEq(parsed.isTruncated, true, "truncated");
+  assertEq(parsed.nextToken, "tok/en+abc=", "token decoded");
+});
+
+Deno.test("cloud: config round-trips through settings + secrets file, secret never in status", async () => {
+  const db = new DB(":memory:");
+  const dir = await Deno.makeTempDir();
+  const secretsPath = `${dir}/cloud-secrets.json`;
+  try {
+    assertEq(await loadCloudConfig(db, secretsPath), null, "empty at first");
+    await saveCloudConfig(db, secretsPath, {
+      endpoint: "https://acct.r2.cloudflarestorage.com",
+      bucket: "library-blobs",
+      accessKeyId: "AKIDEXAMPLE1234",
+      secretAccessKey: "supersecretvalue",
+      region: "auto",
+    });
+    const loaded = await loadCloudConfig(db, secretsPath);
+    assertEq(loaded?.bucket, "library-blobs", "bucket loaded");
+    assertEq(loaded?.secretAccessKey, "supersecretvalue", "secret loaded from file");
+    const status = publicCloudStatus(loaded);
+    assertEq(status.configured, true, "status configured");
+    assert(!JSON.stringify(status).includes("supersecretvalue"), "secret never exposed");
+    assertEq(status.accessKeyHint, "1234", "hint is last 4 of access key");
+    await clearCloudConfig(db, secretsPath);
+    assertEq(await loadCloudConfig(db, secretsPath), null, "cleared");
+  } finally {
+    db.close();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("cloud: connection test classifies success and auth failure", async () => {
+  const config = {
+    endpoint: "https://acct.r2.cloudflarestorage.com",
+    bucket: "library-blobs",
+    accessKeyId: "AKIDEXAMPLE",
+    secretAccessKey: "secretsecretsecretsecretsecretse",
+    region: "auto",
+  };
+  const okFetch = (() => Promise.resolve(new Response(null, { status: 200 }))) as typeof fetch;
+  const ok = await testCloudConnection(config, okFetch);
+  assertEq(ok.ok, true, "200 is ok");
+
+  const forbiddenFetch = (() => Promise.resolve(new Response(null, { status: 403 }))) as typeof fetch;
+  const bad = await testCloudConnection(config, forbiddenFetch);
+  assertEq(bad.ok, false, "403 not ok");
+  assert(bad.message.includes("Credentials rejected"), "403 message guides to credentials");
+
+  const downFetch = (() => Promise.reject(new Error("dns"))) as unknown as typeof fetch;
+  const down = await testCloudConnection(config, downFetch);
+  assertEq(down.ok, false, "network error not ok");
+  assert(down.message.includes("Could not reach"), "network message");
 });
 
 Deno.test("cloud: SigV4 signer produces a well-formed Authorization header", async () => {

@@ -1,3 +1,6 @@
+import { dirname, join } from "@std/path";
+import type { DB } from "../db.ts";
+import { appDataRoot } from "../platform.ts";
 import type { Item } from "../types.ts";
 import { cloudKeyForHash } from "./storage.ts";
 
@@ -124,4 +127,237 @@ export async function signS3Request(options: {
     authorization:
       `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
   };
+}
+
+export interface StoredCloudConfig extends CloudConfig {
+  source: "env" | "settings";
+}
+
+export function defaultSecretsPath(): string {
+  return join(appDataRoot(), "library", "cloud-secrets.json");
+}
+
+const SETTING_KEYS = {
+  endpoint: "cloud_endpoint",
+  bucket: "cloud_bucket",
+  accessKeyId: "cloud_access_key_id",
+  region: "cloud_region",
+} as const;
+
+/**
+ * Resolve cloud config: environment variables win (headless/server
+ * deployments), then in-app Settings. The secret lives in a separate
+ * 0600 file, never in the database, so DB backups cannot leak it.
+ */
+export async function loadCloudConfig(
+  db: DB,
+  secretsPath: string = defaultSecretsPath(),
+): Promise<StoredCloudConfig | null> {
+  const fromEnv = cloudConfigFromEnv();
+  if (fromEnv) return { ...fromEnv, source: "env" };
+  const endpoint = db.getSetting(SETTING_KEYS.endpoint);
+  const bucket = db.getSetting(SETTING_KEYS.bucket);
+  const accessKeyId = db.getSetting(SETTING_KEYS.accessKeyId);
+  if (!endpoint || !bucket || !accessKeyId) return null;
+  let secretAccessKey = "";
+  try {
+    const parsed = JSON.parse(await Deno.readTextFile(secretsPath)) as { secretAccessKey?: unknown };
+    if (typeof parsed.secretAccessKey === "string") secretAccessKey = parsed.secretAccessKey;
+  } catch {
+    return null;
+  }
+  if (!secretAccessKey) return null;
+  return {
+    endpoint,
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    region: db.getSetting(SETTING_KEYS.region) ?? "auto",
+    source: "settings",
+  };
+}
+
+export async function saveCloudConfig(
+  db: DB,
+  secretsPath: string,
+  config: CloudConfig,
+): Promise<void> {
+  db.setSetting(SETTING_KEYS.endpoint, config.endpoint);
+  db.setSetting(SETTING_KEYS.bucket, config.bucket);
+  db.setSetting(SETTING_KEYS.accessKeyId, config.accessKeyId);
+  db.setSetting(SETTING_KEYS.region, config.region);
+  await Deno.mkdir(dirname(secretsPath), { recursive: true });
+  await Deno.writeTextFile(
+    secretsPath,
+    JSON.stringify({ secretAccessKey: config.secretAccessKey }),
+    { mode: 0o600, create: true },
+  );
+  try {
+    await Deno.chmod(secretsPath, 0o600);
+  } catch { /* best effort (non-POSIX filesystems) */ }
+}
+
+export async function clearCloudConfig(db: DB, secretsPath: string = defaultSecretsPath()): Promise<void> {
+  for (const key of Object.values(SETTING_KEYS)) db.deleteSetting(key);
+  try {
+    await Deno.remove(secretsPath);
+  } catch { /* already gone */ }
+}
+
+export interface PublicCloudStatus {
+  configured: boolean;
+  source: "env" | "settings" | null;
+  bucket?: string;
+  endpointHost?: string;
+  region?: string;
+  accessKeyHint?: string;
+}
+
+export function publicCloudStatus(config: StoredCloudConfig | null): PublicCloudStatus {
+  if (!config) return { configured: false, source: null };
+  let endpointHost = config.endpoint;
+  try {
+    endpointHost = new URL(config.endpoint).host;
+  } catch { /* keep raw */ }
+  return {
+    configured: true,
+    source: config.source,
+    bucket: config.bucket,
+    endpointHost,
+    region: config.region,
+    accessKeyHint: config.accessKeyId.slice(-4),
+  };
+}
+
+export interface CloudTestResult {
+  ok: boolean;
+  status: number;
+  latencyMs: number;
+  message: string;
+}
+
+function errorMessageForStatus(status: number): string {
+  if (status === 401 || status === 403) return "Credentials rejected — check the access key ID and secret, and that the token allows this bucket.";
+  if (status === 404) return "Bucket not found — check the bucket name and account ID.";
+  return `R2 responded with HTTP ${status}.`;
+}
+
+export async function testCloudConnection(
+  config: CloudConfig,
+  fetchFn: typeof fetch = fetch,
+): Promise<CloudTestResult> {
+  const url = `${config.endpoint}/${config.bucket}`;
+  const started = performance.now();
+  try {
+    const signed = await signS3Request({ config, method: "HEAD", url });
+    const { host: _host, ...headers } = signed;
+    const response = await fetchFn(url, { method: "HEAD", headers });
+    const latencyMs = Math.round(performance.now() - started);
+    return response.ok
+      ? { ok: true, status: response.status, latencyMs, message: `Bucket reachable in ${latencyMs}ms.` }
+      : { ok: false, status: response.status, latencyMs, message: errorMessageForStatus(response.status) };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      latencyMs: Math.round(performance.now() - started),
+      message: "Could not reach the R2 endpoint — check the account ID and your connection.",
+    };
+  }
+}
+
+function decodeXml(value: string): string {
+  return value
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+}
+
+export function parseListObjectsXml(xml: string): { keys: string[]; isTruncated: boolean; nextToken?: string } {
+  const keys = [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => decodeXml(m[1]!));
+  const isTruncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
+  const token = /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1];
+  return { keys, isTruncated, nextToken: token ? decodeXml(token) : undefined };
+}
+
+export async function listRemoteKeys(
+  config: CloudConfig,
+  fetchFn: typeof fetch = fetch,
+): Promise<string[]> {
+  const keys: string[] = [];
+  let token: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const params = new URLSearchParams({ "list-type": "2", prefix: "blobs/", "max-keys": "1000" });
+    if (token) params.set("continuation-token", token);
+    const sorted = [...params.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+    const url = `${config.endpoint}/${config.bucket}?${sorted}`;
+    const signed = await signS3Request({ config, method: "GET", url });
+    const { host: _host, ...headers } = signed;
+    const response = await fetchFn(url, { method: "GET", headers });
+    if (!response.ok) throw new Error(`Listing bucket failed: HTTP ${response.status}`);
+    const parsed = parseListObjectsXml(await response.text());
+    keys.push(...parsed.keys);
+    if (!parsed.isTruncated || !parsed.nextToken || parsed.nextToken === token) break;
+    token = parsed.nextToken;
+  }
+  return keys;
+}
+
+export interface CloudSyncSummary {
+  uploaded: number;
+  alreadyPresent: number;
+  bytesUploaded: number;
+  error?: string;
+}
+
+/**
+ * Upload every managed blob missing from the bucket. Sequential by
+ * design (resumable: re-running skips what already landed), stops at
+ * the first failure so partial progress is reported honestly.
+ */
+export async function uploadMissingBlobs(
+  config: CloudConfig,
+  items: Item[],
+  fetchFn: typeof fetch = fetch,
+  onProgress?: (done: number, total: number) => void,
+): Promise<CloudSyncSummary> {
+  const manifest = manifestFromItems(items);
+  const remote = new Set(await listRemoteKeys(config, fetchFn));
+  const { missing, present } = diffManifest(manifest, remote);
+  const byHash = new Map<string, Item>();
+  for (const item of items) {
+    if (item.content_hash && !byHash.has(item.content_hash)) byHash.set(item.content_hash, item);
+  }
+  let uploaded = 0;
+  let bytesUploaded = 0;
+  for (const entry of missing) {
+    const item = byHash.get(entry.hash);
+    if (!item) continue;
+    const url = `${config.endpoint}/${config.bucket}/${entry.key}`;
+    const signed = await signS3Request({
+      config,
+      method: "PUT",
+      url,
+      headers: { "content-length": String(entry.size), "content-type": "application/octet-stream" },
+    });
+    const { host: _host, ...headers } = signed;
+    const file = await Deno.open(item.path, { read: true });
+    try {
+      const response = await fetchFn(url, { method: "PUT", headers, body: file.readable });
+      if (!response.ok) {
+        return { uploaded, alreadyPresent: present, bytesUploaded, error: `Upload failed (${entry.key}): HTTP ${response.status}` };
+      }
+    } catch (error) {
+      return { uploaded, alreadyPresent: present, bytesUploaded, error: `Upload failed (${entry.key}): ${error instanceof Error ? error.message : String(error)}` };
+    } finally {
+      try { file.close(); } catch { /* stream owns it after handoff */ }
+    }
+    uploaded++;
+    bytesUploaded += entry.size;
+    onProgress?.(uploaded, missing.length);
+  }
+  return { uploaded, alreadyPresent: present, bytesUploaded };
 }
