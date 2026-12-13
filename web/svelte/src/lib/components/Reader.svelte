@@ -71,12 +71,6 @@
     $effect(() => {
         if (scrubInputEl && !scrubbing) scrubInputEl.value = String(currentPercent);
     });
-    let scrubThumb = $state<string | null>(null);
-    const scrubThumbCache = new Map<string, string>();
-    let scrubThumbTimer: ReturnType<typeof setTimeout> | null = null;
-    let scrubSeq = 0;
-    let previewRendition: any = null;
-    let previewContainer: HTMLDivElement | null = null;
     let prevAtEnd = false;
     function noteAtEnd() {
         if (atEnd && !prevAtEnd) {
@@ -1003,80 +997,9 @@
         return Math.round((percent / 100) * (size - 1));
     }
 
-    function thumbCacheKey(sectionIndex: number) {
-        return `${sectionIndex}:${settings.fontFamily}:${settings.fontSize}:${settings.lineHeight}:${effectiveTheme()}`;
-    }
 
-    function ensurePreviewRendition() {
-        if (previewRendition) return previewRendition;
-        previewContainer = document.createElement("div");
-        previewContainer.setAttribute("aria-hidden", "true");
-        previewContainer.style.cssText = "position:fixed;left:16px;bottom:24px;width:480px;height:640px;opacity:0;pointer-events:none;z-index:-1;";
-        document.body.appendChild(previewContainer);
-        const preview = book.renderTo(previewContainer, {
-            width: 480,
-            height: 640,
-            method: activeMethod,
-            spread: "none",
-            flow: "paginated",
-            manager: "default",
-        });
-        const main = rendition;
-        rendition = preview;
-        registerAllThemes();
-        preview.themes.select(effectiveTheme());
-        rendition = main;
-        registerFontHooks(preview);
-        previewRendition = preview;
-        return preview;
-    }
-
-    function destroyScrubPreview() {
-        scrubSeq++;
-        if (scrubThumbTimer) { clearTimeout(scrubThumbTimer); scrubThumbTimer = null; }
-        scrubThumb = null;
-        try { previewRendition?.destroy(); } catch {}
-        previewRendition = null;
-        previewContainer?.remove();
-        previewContainer = null;
-    }
-
-    async function generateScrubThumb(sectionIndex: number) {
-        const seq = ++scrubSeq;
-        const key = thumbCacheKey(sectionIndex);
-        const cached = scrubThumbCache.get(key);
-        if (cached) { scrubThumb = cached; return; }
-        try {
-            const preview = ensurePreviewRendition();
-            await preview.display(sectionIndex);
-            await new Promise<void>((resolve) => {
-                const timer = setTimeout(resolve, 1200);
-                const onRendered = () => { clearTimeout(timer); preview.off?.("rendered", onRendered); resolve(); };
-                preview.on?.("rendered", onRendered);
-            });
-            if (seq !== scrubSeq) return;
-            const frame = previewContainer?.querySelector("iframe");
-            const doc = frame?.contentDocument;
-            if (!doc?.body) return;
-            try { await Promise.race([doc.fonts?.ready, new Promise((r) => setTimeout(r, 600))]); } catch {}
-            const { default: html2canvas } = await import("html2canvas");
-            const captured = await html2canvas(doc.body, { backgroundColor: THEMES[effectiveTheme()].bg, logging: false, scale: 0.6 });
-            if (seq !== scrubSeq) return;
-            // Paginated bodies lay every column side by side (scrollWidth
-            // can be tens of thousands of px); crop to the first page.
-            const pageWidth = Math.round(480 * 0.6);
-            const canvas = document.createElement("canvas");
-            canvas.width = Math.min(pageWidth, captured.width);
-            canvas.height = captured.height;
-            canvas.getContext("2d")?.drawImage(captured, 0, 0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
-            const url = canvas.toDataURL("image/jpeg", 0.72);
-            scrubThumbCache.set(key, url);
-            scrubThumb = url;
-        } catch {}
-    }
-
-    // While dragging the scrubber, preview the destination chapter (and a
-    // rendered thumbnail of its first page) so release lands with intent.
+    // While dragging the scrubber, preview the destination chapter title
+    // so release lands with intent instead of guesswork.
     function onScrubInput(percent: number) {
         scrubbing = true;
         scrubPercent = percent;
@@ -1086,8 +1009,6 @@
             const sectionIndex = sectionIndexForPercent(percent);
             const href = book?.sections?.get?.(sectionIndex)?.href ?? "";
             label = tocLabelForHref(href);
-            if (scrubThumbTimer) clearTimeout(scrubThumbTimer);
-            scrubThumbTimer = setTimeout(() => { void generateScrubThumb(sectionIndex); }, 220);
         } catch {}
         scrubPreview = label ? `${label} · ${percent}%` : `${percent}%`;
     }
@@ -1374,7 +1295,6 @@
 
     onDestroy(() => {
         mounted = false;
-        destroyScrubPreview();
         if (chromeTimer) clearTimeout(chromeTimer);
         window.removeEventListener("keydown", onKey);
         if (helpKeyHandler) window.removeEventListener("keydown", helpKeyHandler, true);
@@ -1587,17 +1507,10 @@
             <div class="h-full w-full origin-left bg-ink transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]" style={`transform: scaleX(${currentPercent / 100})`}></div>
         </div>
         {#if !isPdf}
-            <div class="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex flex-col items-center justify-center gap-2 px-4 transition-opacity duration-200" class:opacity-0={chromeHidden}>
-                {#if scrubThumb}
-                    <div class="overflow-hidden rounded-xl border border-border shadow-raised">
-                        <img src={scrubThumb} alt="" class="h-56 w-44 object-cover object-top" />
-                    </div>
-                {:else if scrubPreview}
-                    <div class="h-56 w-44 animate-pulse rounded-xl border border-border bg-surface-2 shadow-raised" aria-hidden="true"></div>
-                {/if}
+            <div class="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-4 transition-opacity duration-200" class:opacity-0={chromeHidden}>
                 <div class="flex w-full max-w-xl items-center gap-3 rounded-full border border-border bg-surface-1/90 px-4 py-2 shadow-raised backdrop-blur" style:pointer-events={chromeHidden ? "none" : "auto"}>
                     <span class="min-w-0 flex-1 truncate text-xs text-text-secondary">{scrubPreview ?? currentChapter ?? "Reading"}</span>
-                    <input bind:this={scrubInputEl} type="range" min="0" max="100" step="1" aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" oninput={(e) => onScrubInput(e.currentTarget.valueAsNumber)} onchange={(e) => { scrubPreview = null; scrubPercent = null; scrubbing = false; destroyScrubPreview(); void seekToPercent(e.currentTarget.valueAsNumber); }} />
+                    <input bind:this={scrubInputEl} type="range" min="0" max="100" step="1" aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" oninput={(e) => onScrubInput(e.currentTarget.valueAsNumber)} onchange={(e) => { scrubPreview = null; scrubPercent = null; scrubbing = false; void seekToPercent(e.currentTarget.valueAsNumber); }} />
                     <span class="shrink-0 text-xs tabular-nums text-text-secondary">{scrubPercent ?? currentPercent}%</span>
                 </div>
             </div>
