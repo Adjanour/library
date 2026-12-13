@@ -64,9 +64,9 @@
     const estimatedHeight = Math.min(256, options.length * (compact ? 32 : 38) + 12);
     const gap = 6;
     if (rect.bottom + gap + estimatedHeight > window.innerHeight - 8 && rect.top - gap - estimatedHeight >= 8) {
-      menuStyle = `position:fixed;left:${rect.left - cbLeft}px;width:${rect.width}px;bottom:${cbTop + cbHeight - rect.top + gap}px;`;
+      menuStyle = `position:fixed;left:${rect.left - cbLeft}px;width:${rect.width}px;bottom:${cbTop + cbHeight - rect.top + gap}px;transform-origin:center bottom;`;
     } else {
-      menuStyle = `position:fixed;left:${rect.left - cbLeft}px;width:${rect.width}px;top:${rect.bottom + gap - cbTop}px;`;
+      menuStyle = `position:fixed;left:${rect.left - cbLeft}px;width:${rect.width}px;top:${rect.bottom + gap - cbTop}px;transform-origin:center top;`;
     }
   }
 
@@ -162,7 +162,7 @@
       tabindex="-1"
       aria-label={label}
       style={menuStyle}
-      class="z-50 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface-1 p-1 shadow-raised"
+      class="ui-popover z-50 max-h-64 overflow-y-auto rounded-xl border border-border bg-surface-1 p-1 shadow-raised"
       onkeydown={onMenuKeydown}
       onfocusout={(event) => {
         const next = event.relatedTarget as Node | null;

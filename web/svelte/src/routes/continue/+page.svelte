@@ -54,7 +54,7 @@
           <span class="mt-2 text-lg font-medium tracking-[-0.015em] text-text-primary">{entry.item.title}</span>
           <span class="mt-2 text-sm text-text-secondary">{metaLine(entry)}</span>
           <span class="progress-track mt-auto block h-1 pt-0" role="progressbar" aria-valuenow={Math.round(entry.progress.progress_percent)} aria-valuemin="0" aria-valuemax="100" aria-label={`Progress in ${entry.item.title}`}>
-            <span class="progress-fill block h-full" style:width={barsMounted ? `${Math.min(100, Math.max(2, entry.progress.progress_percent))}%` : '0%'}></span>
+            <span class="progress-fill block h-full" style:transform={barsMounted ? `scaleX(${Math.min(100, Math.max(2, entry.progress.progress_percent)) / 100})` : 'scaleX(0)'}></span>
           </span>
         </span>
       </a>

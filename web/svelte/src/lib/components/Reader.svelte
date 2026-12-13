@@ -1132,7 +1132,7 @@
     {#if !focusMode}
     <!-- Reader header -->
     <div class="relative shrink-0">
-    <div class="reader-controls relative flex flex-wrap items-center gap-1 px-2 py-2 border-b border-border bg-surface-1 shrink-0 transition-opacity duration-300 sm:gap-2 sm:px-4" class:opacity-0={chromeHidden} class:pointer-events-none={chromeHidden}>
+    <div class="reader-controls relative flex flex-wrap items-center gap-1 px-2 py-2 border-b border-border bg-surface-1 shrink-0 transition-opacity duration-200 sm:gap-2 sm:px-4" class:opacity-0={chromeHidden} class:pointer-events-none={chromeHidden}>
         <button class="p-1.5 rounded hover:bg-surface-3 transition-colors shrink-0" title="Close (Esc)" aria-label="Close reader" onclick={onClose}>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"
                 ><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
@@ -1314,10 +1314,10 @@
     <!-- Progress bar -->
     {#if ready}
         <div class="h-0.5 bg-surface-2 shrink-0">
-            <div class="h-full bg-ink transition-all" style="width: {currentPercent}%"></div>
+            <div class="h-full w-full origin-left bg-ink transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]" style={`transform: scaleX(${currentPercent / 100})`}></div>
         </div>
         {#if !isPdf}
-            <div class="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-4 transition-opacity duration-300" class:opacity-0={chromeHidden}>
+            <div class="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-4 transition-opacity duration-200" class:opacity-0={chromeHidden}>
                 <div class="flex w-full max-w-xl items-center gap-3 rounded-full border border-border bg-surface-1/90 px-4 py-2 shadow-raised backdrop-blur" style:pointer-events={chromeHidden ? "none" : "auto"}>
                     <span class="min-w-0 flex-1 truncate text-xs text-text-secondary">{currentChapter || "Reading"}</span>
                     <input type="range" min="0" max="100" step="1" value={currentPercent} aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" onchange={(e) => void seekToPercent(e.currentTarget.valueAsNumber)} />

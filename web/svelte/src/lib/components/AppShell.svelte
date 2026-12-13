@@ -1,12 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fade, fly } from 'svelte/transition';
-  import { cubicOut } from 'svelte/easing';
+
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import { invalidate } from '$lib/queryInvalidation';
-import { reducedMotion } from '$lib/motion';
   import { toast } from '$lib/toast.svelte';
   import AppSidebar from './AppSidebar.svelte';
   import CommandPalette from './CommandPalette.svelte';
@@ -144,15 +142,14 @@ import { reducedMotion } from '$lib/motion';
     <div class="hidden w-1 shrink-0 cursor-col-resize border-r border-border bg-surface-1 transition-colors hover:bg-accent/50 md:block" class:bg-accent={resizing} role="separator" aria-label="Resize sidebar" aria-valuemin="200" aria-valuemax="420" aria-valuenow={sidebarWidth} tabindex="0" onpointerdown={startResize} onkeydown={(event) => { if (event.key === 'ArrowLeft') sidebarWidth = Math.max(200, sidebarWidth - 16); if (event.key === 'ArrowRight') sidebarWidth = Math.min(420, sidebarWidth + 16); }}></div>
   {/if}
   <main class="min-w-0 flex-1 overflow-hidden">
-    <!-- Old and new pages share one grid cell so the exit fades in place
-         while the entrance rises over it. The shell never
-         scrolls: each page owns exactly one scroll region. -->
+    <!-- Pages swap instantly: navigation is a high-frequency, often
+         keyboard-driven action, and animating it makes the whole app
+         feel slower. The shell never scrolls: each page owns exactly
+         one scroll region. -->
     <div class="grid h-full min-h-0 grid-cols-[minmax(0,1fr)]">
       {#key page.url.pathname}
         <div
           class="flex h-full min-h-0 min-w-0 flex-col [grid-area:1/1]"
-          in:fly={{ y: 12, duration: reducedMotion() ? 0 : 260, easing: cubicOut }}
-          out:fade={{ duration: reducedMotion() ? 0 : 120 }}
         >
           <SurfaceHeader {title} {isCatalog} {theme} {themeMode} {sidebarCollapsed} {scanning} onToggleTheme={toggleTheme} onToggleSidebar={toggleSidebar} onScan={scanLibrary} onQuit={quitApp} onOpenPalette={() => (showPalette = true)} modLabel={isMac ? '⌘' : 'Ctrl'} />
           {#if isCatalog}

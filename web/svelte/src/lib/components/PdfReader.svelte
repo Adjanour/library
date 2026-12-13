@@ -703,7 +703,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -- pointer movement only wakes the chrome; it activates nothing -->
 <div class="flex flex-col h-full min-h-0 bg-surface-0" onpointermove={onReaderPointerMove} onfocusin={wakeChrome} onmousemove={onPortalHover} onmouseleave={schedulePortalHide}>
     <!-- PDF toolbar -->
-    <div class="pdf-controls flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border bg-surface-1 shrink-0 text-xs transition-opacity duration-300" class:opacity-0={chromeHidden && !panel && !showSearch} class:pointer-events-none={chromeHidden && !panel && !showSearch}>
+    <div class="pdf-controls flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border bg-surface-1 shrink-0 text-xs transition-opacity duration-200" class:opacity-0={chromeHidden && !panel && !showSearch} class:pointer-events-none={chromeHidden && !panel && !showSearch}>
         <button
             class="p-1.5 rounded hover:bg-surface-3 transition-colors disabled:opacity-30"
             title="Previous page (←)"

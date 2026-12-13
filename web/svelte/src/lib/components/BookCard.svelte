@@ -113,7 +113,7 @@
      that deepens as it lifts toward the reader. */
   .cover-3d {
     transform: perspective(900px) rotateY(calc(var(--ry, 0) * 1deg)) rotateX(calc(var(--rx, 0) * 1deg));
-    transition: transform 300ms cubic-bezier(0.23, 1, 0.32, 1), filter 300ms ease-out;
+    transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1), filter 200ms ease-out;
     filter: drop-shadow(0 10px 16px var(--cover-shadow));
   }
   .book-card:hover .cover-3d,

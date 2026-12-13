@@ -71,7 +71,7 @@
             <span class="block truncate text-sm font-medium text-text-primary">{entry.item.title}</span>
             <span class="mt-0.5 block truncate text-xs text-text-secondary">{metaLine(entry)}</span>
             <span class="progress-track mt-2 block h-1 max-w-xs" role="progressbar" aria-valuenow={Math.round(entry.progress.progress_percent)} aria-valuemin="0" aria-valuemax="100" aria-label={`Progress in ${entry.item.title}`}>
-              <span class="progress-fill block h-full" style:width={`${Math.min(100, Math.max(0, entry.progress.progress_percent))}%`}></span>
+              <span class="progress-fill block h-full" style:transform={`scaleX(${Math.min(100, Math.max(0, entry.progress.progress_percent)) / 100})`}></span>
             </span>
           </span>
           <span class="shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5" aria-hidden="true">→</span>

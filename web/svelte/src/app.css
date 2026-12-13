@@ -195,7 +195,7 @@ button { -webkit-tap-highlight-color: transparent; }
    keep a superset here because this layer is unlayered. */
 button, a {
   transition:
-    transform 180ms var(--ease-out),
+    transform 160ms var(--ease-out),
     background-color 180ms var(--ease-out),
     border-color 180ms var(--ease-out),
     color 180ms var(--ease-out),
@@ -203,7 +203,7 @@ button, a {
     opacity 180ms var(--ease-out);
 }
 button:not(:disabled):active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 ::selection {
@@ -264,7 +264,7 @@ button:not(:disabled):active {
   transform: rotate(-4deg);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ui-stamp { animation: stamp-in 360ms cubic-bezier(0.34, 1.4, 0.64, 1) both; }
+  .ui-stamp { animation: stamp-in 260ms cubic-bezier(0.34, 1.4, 0.64, 1) both; }
 }
 @keyframes stamp-in {
   from { opacity: 0; transform: rotate(-4deg) scale(1.5); }
@@ -415,9 +415,10 @@ body {
    simultaneous fade/rise animations on a page load is pure long-frame cost. */
 .book-grid > article:nth-child(n + 13) { animation: none; }
 
-/* Spring-animated progress fills: the width springs to its value whenever
-   progress changes. Slight overshoot is clipped by the track. Ink, not
-   accent — progress is a fill, and blue is reserved for links/selection. */
+/* Progress fills scale on the compositor (transform, not width) so
+   updates stay cheap mid-scroll and mid-drag. Callers set scaleX(0..1).
+   Ink, not accent — progress is a fill, and blue is reserved for
+   links/selection. */
 .progress-track {
   position: relative;
   overflow: hidden;
@@ -426,9 +427,11 @@ body {
 }
 .progress-fill {
   height: 100%;
+  width: 100%;
   border-radius: inherit;
   background: var(--ink);
-  transition: width 620ms cubic-bezier(0.34, 1.35, 0.64, 1);
+  transform-origin: left center;
+  transition: transform 240ms var(--ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -310,9 +310,9 @@
           {#if progress && progress.status !== 'unread'}
             <div class="flex items-center gap-2.5">
               <div class="progress-track h-1.5 flex-1" role="progressbar" aria-valuenow={Math.round(progress.progress_percent)} aria-valuemin="0" aria-valuemax="100" aria-label={`Progress in ${item.title}`}>
-                <div class="progress-fill" style:width={barsMounted ? `${clampPercent(progress.progress_percent)}%` : '0%'}></div>
+                <div class="progress-fill" style:transform={barsMounted ? `scaleX(${clampPercent(progress.progress_percent) / 100})` : 'scaleX(0)'}></div>
               </div>
-              <span class="shrink-0 text-xs text-text-primary">{Math.round(progress.progress_percent)}%</span>
+              <span class="shrink-0 text-xs tabular-nums text-text-primary">{Math.round(progress.progress_percent)}%</span>
             </div>
             {#if lastSession}
               <p class="mt-1.5 text-xs text-text-muted">Last read {relativeDay(lastSession.started_at)}{sessionSummary(lastSession) ? ` · ${sessionSummary(lastSession)}` : ''}</p>
