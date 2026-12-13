@@ -4,8 +4,8 @@ import { Err, match } from "./result.ts";
 import type { Result } from "./result.ts";
 import { AppError } from "./result.ts";
 import {
-  BookmarkSchema,
   AnnotationSchema,
+  BookmarkSchema,
   BulkItemUpdateSchema,
   CollectionCreateSchema,
   CollectionItemUpdateSchema,
@@ -35,16 +35,16 @@ import {
 } from "./application/settings.ts";
 import { scanDirectory } from "./scanner.ts";
 import { FilesService } from "./application/files.ts";
-import { pruneOldVersions } from "./application/versions.ts";
+import { pruneOldVersions, pruneStaleCefDirs } from "./application/versions.ts";
 import {
   clearCloudConfig,
+  type CloudConfig,
   defaultSecretsPath,
   loadCloudConfig,
   publicCloudStatus,
   saveCloudConfig,
   testCloudConnection,
   uploadMissingBlobs,
-  type CloudConfig,
 } from "./application/cloud.ts";
 import { ThumbnailService } from "./application/thumbnails.ts";
 import { extractDocumentContent } from "./content.ts";
@@ -65,11 +65,14 @@ const app = new Hono();
 app.use("/api/*", async (context, next) => {
   const startedAt = performance.now();
   await next();
-  context.header("Server-Timing", `runtime;dur=${(performance.now() - startedAt).toFixed(2)}`);
+  context.header(
+    "Server-Timing",
+    `runtime;dur=${(performance.now() - startedAt).toFixed(2)}`,
+  );
 });
 const databaseStartedAt = performance.now();
 const db = new DB(Deno.env.get("LIBRARY_DB_PATH") || undefined);
-const APP_VERSION = "0.3.1";
+const APP_VERSION = "0.3.2";
 const application = new Application(db);
 application.recordStage("database", performance.now() - databaseStartedAt);
 application.transition("DatabaseReady");
@@ -85,10 +88,17 @@ const grobid = new GrobidService();
 const epubDiagnostics: Array<Record<string, unknown>> = [];
 const performanceDiagnostics: Array<Record<string, unknown>> = [];
 const performanceTraceEnabled = Deno.env.get("LIBRARY_DIAGNOSTICS") !== "false";
-const performanceSessionPath = join(appCacheRoot(), "library", "performance-session.jsonl");
+const performanceSessionPath = join(
+  appCacheRoot(),
+  "library",
+  "performance-session.jsonl",
+);
 application.recordStage("services", performance.now() - servicesStartedAt);
 
-app.route("/", createRuntimeRoutes(db, application, APP_VERSION, performanceTraceEnabled));
+app.route(
+  "/",
+  createRuntimeRoutes(db, application, APP_VERSION, performanceTraceEnabled),
+);
 
 function respond<T>(result: Result<T>): Response {
   return match(result, {
@@ -147,13 +157,20 @@ app.get("/api/search", (c) => {
 app.get("/api/search/content", (c) => {
   const query = (c.req.query("q") ?? "").trim();
   if (query.length < 2 || query.length > 500) {
-    return Response.json({ error: "q must be between 2 and 500 characters" }, { status: 400 });
+    return Response.json({ error: "q must be between 2 and 500 characters" }, {
+      status: 400,
+    });
   }
   const limit = Number(c.req.query("limit") ?? "8");
-  return respond(library.contentSearch(query, Number.isFinite(limit) ? limit : 8));
+  return respond(
+    library.contentSearch(query, Number.isFinite(limit) ? limit : 8),
+  );
 });
 
-app.get("/api/content-index/stats", () => Response.json(db.getContentIndexStats()));
+app.get(
+  "/api/content-index/stats",
+  () => Response.json(db.getContentIndexStats()),
+);
 
 app.get("/api/stats", () => respond(library.stats()));
 app.get("/api/categories", () => respond(library.categories()));
@@ -168,8 +185,10 @@ app.get("/api/items/:id/suggestions", (c) => {
   return Response.json(library.suggestions(id.value));
 });
 
-app.get("/api/metadata-suggestions/pending", () =>
-  Response.json(library.pendingSuggestions()));
+app.get(
+  "/api/metadata-suggestions/pending",
+  () => Response.json(library.pendingSuggestions()),
+);
 
 app.post("/api/items/:id/enrich", async (c) => {
   const id = parseId(c.req.param("id"));
@@ -177,15 +196,23 @@ app.post("/api/items/:id/enrich", async (c) => {
   const item = library.item(id.value);
   if (!item.ok) return respond(item);
   const body = await c.req.json().catch(() => ({}));
-  const allowTitleLookup = Boolean(body && typeof body === "object" && "allow_title_lookup" in body && body.allow_title_lookup);
+  const allowTitleLookup = Boolean(
+    body && typeof body === "object" && "allow_title_lookup" in body &&
+      body.allow_title_lookup,
+  );
   const suggestions = await enrichItem(item.value, allowTitleLookup);
   const saved = library.saveSuggestions(id.value, suggestions);
   if (!saved.ok) return respond(saved);
-  return Response.json({ saved: saved.value, suggestions: library.suggestions(id.value) });
+  return Response.json({
+    saved: saved.value,
+    suggestions: library.suggestions(id.value),
+  });
 });
 
-app.post("/api/organization/enrich-missing", async () =>
-  Response.json(await enrichMissingMetadata(db)));
+app.post(
+  "/api/organization/enrich-missing",
+  async () => Response.json(await enrichMissingMetadata(db)),
+);
 
 app.post("/api/organization/prepare", () => {
   const prepared = prepareOrganizationBatch(db);
@@ -194,16 +221,31 @@ app.post("/api/organization/prepare", () => {
     : Response.json(prepared, { status: 201 });
 });
 
-app.get("/api/organization/:id", (c) =>
-  Response.json({ id: c.req.param("id"), entries: organizationEntries(db, c.req.param("id")) }));
+app.get(
+  "/api/organization/:id",
+  (c) =>
+    Response.json({
+      id: c.req.param("id"),
+      entries: organizationEntries(db, c.req.param("id")),
+    }),
+);
 
 app.post("/api/organization/:id/apply", async (c) => {
   const body = await c.req.json().catch(() => null);
-  const itemIDs = body && typeof body === "object" && Array.isArray((body as { item_ids?: unknown }).item_ids)
-    ? (body as { item_ids: unknown[] }).item_ids.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
+  const itemIDs = body && typeof body === "object" &&
+      Array.isArray((body as { item_ids?: unknown }).item_ids)
+    ? (body as { item_ids: unknown[] }).item_ids.filter((id): id is number =>
+      typeof id === "number" && Number.isInteger(id) && id > 0
+    )
     : [];
-  if (!itemIDs.length) return Response.json({ error: "Select at least one planned item." }, { status: 400 });
-  return Response.json(await applyOrganizationBatch(db, c.req.param("id"), itemIDs));
+  if (!itemIDs.length) {
+    return Response.json({ error: "Select at least one planned item." }, {
+      status: 400,
+    });
+  }
+  return Response.json(
+    await applyOrganizationBatch(db, c.req.param("id"), itemIDs),
+  );
 });
 
 app.post("/api/items/:id/extract-grobid", async (c) => {
@@ -212,16 +254,25 @@ app.post("/api/items/:id/extract-grobid", async (c) => {
   const item = library.item(id.value);
   if (!item.ok) return respond(item);
   if (!grobid.configured) {
-    return Response.json({ error: "GROBID_URL is not configured" }, { status: 503 });
+    return Response.json({ error: "GROBID_URL is not configured" }, {
+      status: 503,
+    });
   }
   try {
     const candidates = await grobid.extract(item.value);
     const saved = library.saveSuggestions(id.value, candidates);
     if (!saved.ok) return respond(saved);
-    return Response.json({ saved: saved.value, suggestions: library.suggestions(id.value) });
+    return Response.json({
+      saved: saved.value,
+      suggestions: library.suggestions(id.value),
+    });
   } catch (error) {
     return Response.json(
-      { error: error instanceof Error ? error.message : "GROBID extraction failed" },
+      {
+        error: error instanceof Error
+          ? error.message
+          : "GROBID extraction failed",
+      },
       { status: 502 },
     );
   }
@@ -232,7 +283,9 @@ app.post("/api/metadata-suggestions/:id/:action", (c) => {
   if (!id.ok) return respond(id);
   const action = c.req.param("action");
   if (action !== "apply" && action !== "reject") {
-    return Response.json({ error: "action must be apply or reject" }, { status: 400 });
+    return Response.json({ error: "action must be apply or reject" }, {
+      status: 400,
+    });
   }
   return respond(library.resolveSuggestion(id.value, action === "apply"));
 });
@@ -243,7 +296,10 @@ app.get("/api/settings", () =>
     catalog_page_size: catalogPageSize(db),
     platform: Deno.build.os,
     version: APP_VERSION,
-    smoke_item_id: Number(Deno.env.get("LIBRARY_SMOKE_ITEM_ID") || Deno.env.get("LIBRARY_EPUB_SMOKE_ID")) || undefined,
+    smoke_item_id: Number(
+      Deno.env.get("LIBRARY_SMOKE_ITEM_ID") ||
+        Deno.env.get("LIBRARY_EPUB_SMOKE_ID"),
+    ) || undefined,
     smoke_prewarm: Deno.env.get("LIBRARY_SMOKE_PREWARM") === "1",
     reading_preferences: readerPreferences(db),
     grobid_configured: grobid.configured,
@@ -262,57 +318,78 @@ app.put("/api/settings/reading", async (c) => {
 });
 
 if (performanceTraceEnabled) {
-app.get("/api/diagnostics/epub", () => Response.json(epubDiagnostics));
-app.get("/api/diagnostics/startup", () =>
-  Response.json({
-    module_elapsed_ms: moduleReadyElapsedMs ??
-      Math.round((performance.now() - moduleStartedAt) * 100) / 100,
-    stages: application.stageLog,
-  }));
+  app.get("/api/diagnostics/epub", () => Response.json(epubDiagnostics));
+  app.get("/api/diagnostics/startup", () =>
+    Response.json({
+      module_elapsed_ms: moduleReadyElapsedMs ??
+        Math.round((performance.now() - moduleStartedAt) * 100) / 100,
+      stages: application.stageLog,
+    }));
 
-app.post("/api/diagnostics/epub", async (c) => {
-  const payload = await c.req.json().catch(() => ({}));
-  epubDiagnostics.push({
-    timestamp: new Date().toISOString(),
-    ...(payload && typeof payload === "object" ? payload : { payload }),
+  app.post("/api/diagnostics/epub", async (c) => {
+    const payload = await c.req.json().catch(() => ({}));
+    epubDiagnostics.push({
+      timestamp: new Date().toISOString(),
+      ...(payload && typeof payload === "object" ? payload : { payload }),
+    });
+    if (epubDiagnostics.length > 200) epubDiagnostics.splice(0, 100);
+    return c.json({ ok: true }, 201);
   });
-  if (epubDiagnostics.length > 200) epubDiagnostics.splice(0, 100);
-  return c.json({ ok: true }, 201);
-});
 
-app.get("/api/diagnostics/performance", () => {
-  if (!performanceTraceEnabled) return Response.json({ error: "not enabled" }, { status: 404 });
-  return Response.json(performanceDiagnostics);
-});
+  app.get("/api/diagnostics/performance", () => {
+    if (!performanceTraceEnabled) {
+      return Response.json({ error: "not enabled" }, { status: 404 });
+    }
+    return Response.json(performanceDiagnostics);
+  });
 
-app.post("/api/diagnostics/performance", async (c) => {
-  if (!performanceTraceEnabled) return Response.json({ error: "not enabled" }, { status: 404 });
-  const body = await c.req.json().catch(() => null);
-  const entries = body && typeof body === "object" && Array.isArray((body as { entries?: unknown }).entries)
-    ? (body as { entries: unknown[] }).entries
-    : [];
-  for (const entry of entries) {
-    if (!entry || typeof entry !== "object") continue;
-    const candidate = entry as Record<string, unknown>;
-    const kind = typeof candidate.kind === "string" ? candidate.kind : "";
-    const name = typeof candidate.name === "string" ? candidate.name.slice(0, 120) : "";
-    const duration = typeof candidate.duration === "number" && Number.isFinite(candidate.duration)
-      ? Math.round(candidate.duration * 100) / 100
-      : null;
-    if (!name || duration === null || !["stage", "long-task", "long-frame"].includes(kind)) continue;
-    const sanitized = {
-      timestamp: new Date().toISOString(), kind, name, duration,
-      ...(candidate.journey === "startup" || candidate.journey === "epub" || candidate.journey === "pdf"
-        ? { journey: candidate.journey }
-        : {}),
-    };
-    performanceDiagnostics.push(sanitized);
-    await Deno.mkdir(dirname(performanceSessionPath), { recursive: true });
-    await Deno.writeTextFile(performanceSessionPath, `${JSON.stringify(sanitized)}\n`, { create: true, append: true });
-  }
-  if (performanceDiagnostics.length > 400) performanceDiagnostics.splice(0, 200);
-  return c.json({ ok: true }, 201);
-});
+  app.post("/api/diagnostics/performance", async (c) => {
+    if (!performanceTraceEnabled) {
+      return Response.json({ error: "not enabled" }, { status: 404 });
+    }
+    const body = await c.req.json().catch(() => null);
+    const entries = body && typeof body === "object" &&
+        Array.isArray((body as { entries?: unknown }).entries)
+      ? (body as { entries: unknown[] }).entries
+      : [];
+    for (const entry of entries) {
+      if (!entry || typeof entry !== "object") continue;
+      const candidate = entry as Record<string, unknown>;
+      const kind = typeof candidate.kind === "string" ? candidate.kind : "";
+      const name = typeof candidate.name === "string"
+        ? candidate.name.slice(0, 120)
+        : "";
+      const duration = typeof candidate.duration === "number" &&
+          Number.isFinite(candidate.duration)
+        ? Math.round(candidate.duration * 100) / 100
+        : null;
+      if (
+        !name || duration === null ||
+        !["stage", "long-task", "long-frame"].includes(kind)
+      ) continue;
+      const sanitized = {
+        timestamp: new Date().toISOString(),
+        kind,
+        name,
+        duration,
+        ...(candidate.journey === "startup" || candidate.journey === "epub" ||
+            candidate.journey === "pdf"
+          ? { journey: candidate.journey }
+          : {}),
+      };
+      performanceDiagnostics.push(sanitized);
+      await Deno.mkdir(dirname(performanceSessionPath), { recursive: true });
+      await Deno.writeTextFile(
+        performanceSessionPath,
+        `${JSON.stringify(sanitized)}\n`,
+        { create: true, append: true },
+      );
+    }
+    if (performanceDiagnostics.length > 400) {
+      performanceDiagnostics.splice(0, 200);
+    }
+    return c.json({ ok: true }, 201);
+  });
 }
 
 app.put("/api/settings", async (c) => {
@@ -320,9 +397,7 @@ app.put("/api/settings", async (c) => {
   if (!parsed.success) {
     return Response.json({ error: parsed.error.message }, { status: 400 });
   }
-  const saved = await saveScanDirectories(db, 
-    parsed.data.scan_directories,
-  );
+  const saved = await saveScanDirectories(db, parsed.data.scan_directories);
   if (!saved.ok) return Response.json({ error: saved.error }, { status: 400 });
   if (parsed.data.catalog_page_size) {
     saveCatalogPageSize(db, parsed.data.catalog_page_size);
@@ -335,27 +410,54 @@ app.put("/api/settings", async (c) => {
   });
 });
 
-function cloudConfigFromInput(body: unknown): { config: CloudConfig } | { error: string } {
-  if (!body || typeof body !== "object") return { error: "Request body must be an object." };
+function cloudConfigFromInput(
+  body: unknown,
+): { config: CloudConfig } | { error: string } {
+  if (!body || typeof body !== "object") {
+    return { error: "Request body must be an object." };
+  }
   const record = body as Record<string, unknown>;
-  const text = (key: string) => (typeof record[key] === "string" ? (record[key] as string).trim() : "");
+  const text = (
+    key: string,
+  ) => (typeof record[key] === "string" ? (record[key] as string).trim() : "");
   const bucket = text("bucket");
   const accessKeyId = text("accessKeyId");
   const secretAccessKey = text("secretAccessKey");
   const accountId = text("accountId");
   const endpointInput = text("endpoint").replace(/\/$/, "");
-  const endpoint = endpointInput || (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : "");
+  const endpoint = endpointInput ||
+    (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : "");
   if (!bucket) return { error: "Bucket name is required." };
-  if (!/^[a-z0-9][a-z0-9.-]{1,61}$/.test(bucket)) return { error: "Bucket names use lowercase letters, numbers, dots, and hyphens (3–63 characters)." };
+  if (!/^[a-z0-9][a-z0-9.-]{1,61}$/.test(bucket)) {
+    return {
+      error:
+        "Bucket names use lowercase letters, numbers, dots, and hyphens (3–63 characters).",
+    };
+  }
   if (!accessKeyId) return { error: "Access Key ID is required." };
-  if (secretAccessKey.length < 8) return { error: "Secret Access Key looks too short — paste the full secret from your R2 token." };
-  if (!endpoint) return { error: "Account ID (or a custom endpoint) is required." };
+  if (secretAccessKey.length < 8) {
+    return {
+      error:
+        "Secret Access Key looks too short — paste the full secret from your R2 token.",
+    };
+  }
+  if (!endpoint) {
+    return { error: "Account ID (or a custom endpoint) is required." };
+  }
   try {
     new URL(endpoint);
   } catch {
     return { error: "Endpoint is not a valid URL." };
   }
-  return { config: { endpoint, bucket, accessKeyId, secretAccessKey, region: text("region") || "auto" } };
+  return {
+    config: {
+      endpoint,
+      bucket,
+      accessKeyId,
+      secretAccessKey,
+      region: text("region") || "auto",
+    },
+  };
 }
 
 app.get("/api/settings/cloud", async () => {
@@ -365,26 +467,40 @@ app.get("/api/settings/cloud", async () => {
 app.post("/api/settings/cloud/test", async (c) => {
   const body = await c.req.json().catch(() => null);
   let config: CloudConfig | null = null;
-  if (body && typeof body === "object" && Object.keys(body as object).length > 0) {
+  if (
+    body && typeof body === "object" && Object.keys(body as object).length > 0
+  ) {
     const parsed = cloudConfigFromInput(body);
-    if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
+    if ("error" in parsed) {
+      return Response.json({ error: parsed.error }, { status: 400 });
+    }
     config = parsed.config;
   } else {
     config = await loadCloudConfig(db);
   }
-  if (!config) return Response.json({ error: "No cloud configuration to test yet — paste your R2 details first." }, { status: 400 });
+  if (!config) {
+    return Response.json({
+      error:
+        "No cloud configuration to test yet — paste your R2 details first.",
+    }, { status: 400 });
+  }
   const result = await testCloudConnection(config);
   return Response.json(result, { status: result.ok ? 200 : 400 });
 });
 
 app.put("/api/settings/cloud", async (c) => {
   const parsed = cloudConfigFromInput(await c.req.json().catch(() => null));
-  if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
+  if ("error" in parsed) {
+    return Response.json({ error: parsed.error }, { status: 400 });
+  }
   const test = await testCloudConnection(parsed.config);
   if (!test.ok) return Response.json({ error: test.message }, { status: 400 });
   await saveCloudConfig(db, defaultSecretsPath(), parsed.config);
   files.resetStore();
-  return Response.json({ ...publicCloudStatus({ ...parsed.config, source: "settings" }), latencyMs: test.latencyMs });
+  return Response.json({
+    ...publicCloudStatus({ ...parsed.config, source: "settings" }),
+    latencyMs: test.latencyMs,
+  });
 });
 
 app.delete("/api/settings/cloud", async () => {
@@ -395,18 +511,34 @@ app.delete("/api/settings/cloud", async () => {
 
 app.post("/api/cloud/sync", async () => {
   const config = await loadCloudConfig(db);
-  if (!config) return Response.json({ error: "Cloud storage is not connected." }, { status: 400 });
-  const managed = db.getAllItems().filter((item) => item.managed && !item.ignored && item.content_hash);
-  const summary = await uploadMissingBlobs(config, managed, fetch, undefined, (entry) => db.markCloudSynced(entry.hash));
+  if (!config) {
+    return Response.json({ error: "Cloud storage is not connected." }, {
+      status: 400,
+    });
+  }
+  const managed = db.getAllItems().filter((item) =>
+    item.managed && !item.ignored && item.content_hash
+  );
+  const summary = await uploadMissingBlobs(
+    config,
+    managed,
+    fetch,
+    undefined,
+    (entry) => db.markCloudSynced(entry.hash),
+  );
   return Response.json(summary, { status: summary.error ? 502 : 200 });
 });
 
 app.put("/api/settings/managed-library", async (c) => {
   const body = await c.req.json().catch(() => null);
-  const root = body && typeof body === "object" && typeof (body as { root?: unknown }).root === "string"
-    ? (body as { root: string }).root : "";
+  const root = body && typeof body === "object" &&
+      typeof (body as { root?: unknown }).root === "string"
+    ? (body as { root: string }).root
+    : "";
   const saved = await saveManagedRoot(db, root);
-  return saved.ok ? Response.json({ managed_library_root: saved.root }) : Response.json({ error: saved.error }, { status: 400 });
+  return saved.ok
+    ? Response.json({ managed_library_root: saved.root })
+    : Response.json({ error: saved.error }, { status: 400 });
 });
 
 // Collections
@@ -433,9 +565,19 @@ app.post("/api/collections", async (c) => {
 app.put("/api/collections/:id", async (c) => {
   const id = parseId(c.req.param("id"));
   if (!id.ok) return respond(id);
-  const parsed = CollectionUpdateSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return Response.json({ error: parsed.error.message }, { status: 400 });
-  return respond(library.updateCollection(id.value, parsed.data.name, parsed.data.description));
+  const parsed = CollectionUpdateSchema.safeParse(
+    await c.req.json().catch(() => null),
+  );
+  if (!parsed.success) {
+    return Response.json({ error: parsed.error.message }, { status: 400 });
+  }
+  return respond(
+    library.updateCollection(
+      id.value,
+      parsed.data.name,
+      parsed.data.description,
+    ),
+  );
 });
 
 app.delete("/api/collections/:id", (c) => {
@@ -490,8 +632,12 @@ app.delete("/api/collections/:id/items/:item_id", (c) => {
 app.post("/api/collections/:id/reorder", async (c) => {
   const id = parseId(c.req.param("id"));
   if (!id.ok) return respond(id);
-  const parsed = CollectionReorderSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return Response.json({ error: parsed.error.message }, { status: 400 });
+  const parsed = CollectionReorderSchema.safeParse(
+    await c.req.json().catch(() => null),
+  );
+  if (!parsed.success) {
+    return Response.json({ error: parsed.error.message }, { status: 400 });
+  }
   return respond(library.reorderCollectionItems(id.value, parsed.data.ids));
 });
 
@@ -640,15 +786,23 @@ app.get("/api/file/:id", async (c) => {
         end = end === null || end >= total ? total - 1 : end;
       }
       if (start >= 0 && end >= start && start < total) {
-        const bytes = await (await files.store()).readRange(item.value, start, end);
-        if (!bytes) return Response.json({ error: "file not found" }, { status: 404 });
+        const bytes = await (await files.store()).readRange(
+          item.value,
+          start,
+          end,
+        );
+        if (!bytes) {
+          return Response.json({ error: "file not found" }, { status: 404 });
+        }
         return new Response(bytes, {
           status: 206,
           headers: {
             ...meta,
             "content-type": contentType,
             "content-length": String(bytes.length),
-            "content-range": `bytes ${start}-${start + bytes.length - 1}/${total}`,
+            "content-range": `bytes ${start}-${
+              start + bytes.length - 1
+            }/${total}`,
           },
         });
       }
@@ -663,7 +817,9 @@ app.get("/api/file/:id", async (c) => {
   // a 130MB file for an aborted response stalls the event loop and wastes
   // memory; streaming makes the abort nearly free.
   const stream = await (await files.store()).openStream(item.value);
-  if (!stream) return Response.json({ error: "file not found" }, { status: 404 });
+  if (!stream) {
+    return Response.json({ error: "file not found" }, { status: 404 });
+  }
   return new Response(stream, {
     headers: {
       ...meta,
@@ -764,15 +920,28 @@ app.get("/api/reading/annotations/:id", (c) => {
 app.post("/api/reading/annotations/:id", async (c) => {
   const id = parseId(c.req.param("id"));
   if (!id.ok) return respond(id);
-  const parsed = AnnotationSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return Response.json({ error: parsed.error.message }, { status: 400 });
-  return Response.json(db.addAnnotation(id.value, parsed.data.cfi_range, parsed.data.text, parsed.data.note));
+  const parsed = AnnotationSchema.safeParse(
+    await c.req.json().catch(() => null),
+  );
+  if (!parsed.success) {
+    return Response.json({ error: parsed.error.message }, { status: 400 });
+  }
+  return Response.json(
+    db.addAnnotation(
+      id.value,
+      parsed.data.cfi_range,
+      parsed.data.text,
+      parsed.data.note,
+    ),
+  );
 });
 app.delete("/api/reading/annotations/:id", (c) => {
   const id = parseId(c.req.param("id"));
   if (!id.ok) return respond(id);
   const range = c.req.query("cfi_range");
-  if (!range) return Response.json({ error: "cfi_range is required" }, { status: 400 });
+  if (!range) {
+    return Response.json({ error: "cfi_range is required" }, { status: 400 });
+  }
   return Response.json({ removed: db.removeAnnotation(id.value, range) });
 });
 
@@ -880,9 +1049,15 @@ app.post("/api/scan", async (c) => {
     // No body sent — use defaults
   }
   let total = 0;
-  const result = await scanDirectory(db, dirs, (_current, t) => {
-    total = t;
-  }, force, metadataOnly);
+  const result = await scanDirectory(
+    db,
+    dirs,
+    (_current, t) => {
+      total = t;
+    },
+    force,
+    metadataOnly,
+  );
   return match(result, {
     ok: ({ indexed, removed, moved }) =>
       Response.json({ indexed, removed, moved, total }),
@@ -908,7 +1083,9 @@ app.post("/api/items/:id/content-index", async (c) => {
   const item = library.item(id.value);
   if (!item.ok) return respond(item);
   const body = await c.req.json().catch(() => ({}));
-  const ocr = Boolean(body && typeof body === "object" && "ocr" in body && body.ocr);
+  const ocr = Boolean(
+    body && typeof body === "object" && "ocr" in body && body.ocr,
+  );
   const extracted = await extractDocumentContent(item.value, ocr);
   const saved = library.replaceDocumentContent(
     id.value,
@@ -940,10 +1117,19 @@ app.get("/*", async (c) => {
   const path = c.req.path;
   if (webDevUrl) {
     try {
-      const upstream = await fetch(`${webDevUrl}${path}${c.req.url.includes("?") ? new URL(c.req.url).search : ""}`);
-      return new Response(upstream.body, { status: upstream.status, headers: upstream.headers });
+      const upstream = await fetch(
+        `${webDevUrl}${path}${
+          c.req.url.includes("?") ? new URL(c.req.url).search : ""
+        }`,
+      );
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: upstream.headers,
+      });
     } catch {
-      return new Response("The Vite development server is unavailable.", { status: 503 });
+      return new Response("The Vite development server is unavailable.", {
+        status: 503,
+      });
     }
   }
 
@@ -1022,7 +1208,8 @@ application.transition("HttpReady");
 application.transition("Ready");
 const server = Deno.serve({ port }, app.fetch);
 application.recordStage("module_to_http", performance.now() - moduleStartedAt);
-moduleReadyElapsedMs = Math.round((performance.now() - moduleStartedAt) * 100) / 100;
+moduleReadyElapsedMs = Math.round((performance.now() - moduleStartedAt) * 100) /
+  100;
 application.transition("Running");
 
 // Desktop installs accumulate ~400MB per version and nothing pruned
@@ -1030,7 +1217,20 @@ application.transition("Running");
 // + newest backup) so launches stay fast and disks stay sane.
 void pruneOldVersions().then((result) => {
   if (result.removed.length > 0) {
-    console.info(JSON.stringify({ event: "versions.pruned", removed: result.removed }));
+    console.info(
+      JSON.stringify({ event: "versions.pruned", removed: result.removed }),
+    );
+  }
+}).catch(() => {});
+
+// The CEF backend leaks /tmp/laufey_cef_<pid> on every launch and never
+// removes it (see versions.ts); sweep dirs left by dead instances so
+// they don't accumulate as RAM on tmpfs /tmp.
+void pruneStaleCefDirs().then((result) => {
+  if (result.removed.length > 0) {
+    console.info(
+      JSON.stringify({ event: "cef_dirs.pruned", removed: result.removed }),
+    );
   }
 }).catch(() => {});
 

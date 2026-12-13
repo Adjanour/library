@@ -1,6 +1,6 @@
 {
   "name": "library",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "exports": "./src/main.ts",
   "tasks": {
     "dev": "deno run --allow-all --watch src/main.ts",
