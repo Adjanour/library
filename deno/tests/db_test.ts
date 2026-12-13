@@ -51,7 +51,7 @@ Deno.test("legacy database migrates idempotently and keeps a backup", async () =
   const version = db.connection.prepare("PRAGMA user_version").get() as {
     user_version: number;
   };
-  assertEquals(version.user_version, 12);
+  assertEquals(version.user_version, 13);
   const item = db.getItem(1);
   assert(item.ok);
   if (item.ok) {
@@ -80,7 +80,7 @@ Deno.test("legacy database migrates idempotently and keeps a backup", async () =
     .get() as {
       user_version: number;
     };
-  assertEquals(againVersion.user_version, 12);
+  assertEquals(againVersion.user_version, 13);
   assertEquals(again.getItem(1).ok, true);
   again.close();
 

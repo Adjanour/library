@@ -482,7 +482,7 @@ app.on(["GET", "POST"], "/api/open/:id", (c) => {
   return id.ok ? respond(files.open(id.value)) : respond(id);
 });
 
-async function fileMetaHeaders(path: string, filename: string, total: number) {
+function fileMetaHeaders(filename: string, total: number, mtime: number) {
   const ext = filename.split(".").pop()?.toLowerCase() ?? "";
   const mimeTypes: Record<string, string> = {
     pdf: "application/pdf",
@@ -490,11 +490,6 @@ async function fileMetaHeaders(path: string, filename: string, total: number) {
     mobi: "application/x-mobipocket-ebook",
     djvu: "image/vnd.djvu",
   };
-  let mtime = 0;
-  try {
-    const stat = await Deno.stat(path);
-    mtime = stat.mtime?.getTime() ?? 0;
-  } catch { /* ignore */ }
   return {
     "content-type": mimeTypes[ext] ?? "application/octet-stream",
     "accept-ranges": "bytes",
@@ -512,19 +507,12 @@ async function fileHead(c: any) {
   if (!id.ok) return Response.json({ error: "invalid id" }, { status: 400 });
   const item = files.item(id.value);
   if (!item.ok) return Response.json({ error: "not found" }, { status: 404 });
-  try {
-    const stat = await Deno.stat(item.value.path);
-    const headers = await fileMetaHeaders(
-      item.value.path,
-      item.value.filename,
-      stat.size,
-    );
-    return new Response(null, {
-      headers: { ...headers, "content-length": String(stat.size) },
-    });
-  } catch {
-    return Response.json({ error: "file not found" }, { status: 404 });
-  }
+  const stat = await files.store.stat(item.value);
+  if (!stat) return Response.json({ error: "file not found" }, { status: 404 });
+  const headers = fileMetaHeaders(item.value.filename, stat.size, stat.mtimeMs);
+  return new Response(null, {
+    headers: { ...headers, "content-length": String(stat.size) },
+  });
 }
 app.on("HEAD", "/api/file/:id", fileHead);
 
@@ -554,76 +542,58 @@ app.get("/api/file/:id", async (c) => {
   if (!id.ok) return Response.json({ error: "invalid id" }, { status: 400 });
   const item = files.item(id.value);
   if (!item.ok) return Response.json({ error: "not found" }, { status: 404 });
-  try {
-    const stat = await Deno.stat(item.value.path);
-    const total = stat.size;
-    const meta = await fileMetaHeaders(
-      item.value.path,
-      item.value.filename,
-      total,
-    );
-    const contentType = meta["content-type"];
-    const range = c.req.header("range");
-    if (range) {
-      const match = /bytes=(\d*)-(\d*)/.exec(range);
-      if (match) {
-        const rawStart = match[1] ?? "";
-        const rawEnd = match[2] ?? "";
-        let start = rawStart === "" ? null : parseInt(rawStart, 10);
-        let end = rawEnd === "" ? null : parseInt(rawEnd, 10);
-        if (start === null && end !== null) {
-          start = Math.max(0, total - end);
-          end = total - 1;
-        } else {
-          start = start ?? 0;
-          end = end === null || end >= total ? total - 1 : end;
-        }
-        if (start >= 0 && end >= start && start < total) {
-          const len = end - start + 1;
-          const f = await Deno.open(item.value.path, { read: true });
-          try {
-            await f.seek(start, Deno.SeekMode.Start);
-            const buf = new Uint8Array(len);
-            let read = 0;
-            while (read < len) {
-              const n = await f.read(buf.subarray(read));
-              if (n === null) break;
-              read += n;
-            }
-            return new Response(buf.subarray(0, read), {
-              status: 206,
-              headers: {
-                ...meta,
-                "content-type": contentType,
-                "content-length": String(read),
-                "content-range": `bytes ${start}-${start + read - 1}/${total}`,
-              },
-            });
-          } finally {
-            f.close();
-          }
-        }
-        return new Response("Range Not Satisfiable", {
-          status: 416,
-          headers: { "content-range": `bytes */${total}` },
+  const stat = await files.store.stat(item.value);
+  if (!stat) return Response.json({ error: "file not found" }, { status: 404 });
+  const total = stat.size;
+  const meta = fileMetaHeaders(item.value.filename, total, stat.mtimeMs);
+  const contentType = meta["content-type"];
+  const range = c.req.header("range");
+  if (range) {
+    const match = /bytes=(\d*)-(\d*)/.exec(range);
+    if (match) {
+      const rawStart = match[1] ?? "";
+      const rawEnd = match[2] ?? "";
+      let start = rawStart === "" ? null : parseInt(rawStart, 10);
+      let end = rawEnd === "" ? null : parseInt(rawEnd, 10);
+      if (start === null && end !== null) {
+        start = Math.max(0, total - end);
+        end = total - 1;
+      } else {
+        start = start ?? 0;
+        end = end === null || end >= total ? total - 1 : end;
+      }
+      if (start >= 0 && end >= start && start < total) {
+        const bytes = await files.store.readRange(item.value, start, end);
+        if (!bytes) return Response.json({ error: "file not found" }, { status: 404 });
+        return new Response(bytes, {
+          status: 206,
+          headers: {
+            ...meta,
+            "content-type": contentType,
+            "content-length": String(bytes.length),
+            "content-range": `bytes ${start}-${start + bytes.length - 1}/${total}`,
+          },
         });
       }
+      return new Response("Range Not Satisfiable", {
+        status: 416,
+        headers: { "content-range": `bytes */${total}` },
+      });
     }
-    // Stream the file instead of buffering it: pdf.js opens every document
-    // with a full GET before switching to ranges, then aborts it. Buffering
-    // a 130MB file for an aborted response stalls the event loop and wastes
-    // memory; streaming makes the abort nearly free.
-    const f = await Deno.open(item.value.path, { read: true });
-    return new Response(f.readable, {
-      headers: {
-        ...meta,
-        "content-type": contentType,
-        "content-length": String(total),
-      },
-    });
-  } catch {
-    return Response.json({ error: "file not found" }, { status: 404 });
   }
+  // Stream the file instead of buffering it: pdf.js opens every document
+  // with a full GET before switching to ranges, then aborts it. Buffering
+  // a 130MB file for an aborted response stalls the event loop and wastes
+  // memory; streaming makes the abort nearly free.
+  const stream = await files.store.openStream(item.value);
+  if (!stream) return Response.json({ error: "file not found" }, { status: 404 });
+  return new Response(stream, {
+    headers: {
+      ...meta,
+      "content-type": contentType,
+      "content-length": String(total),
+    },
+  });
 });
 
 // Reading routes

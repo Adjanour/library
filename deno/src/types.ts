@@ -51,6 +51,8 @@ export interface Item {
   work_type?: "book" | "paper" | "thesis" | "needs_review";
   managed?: number;
   source_path?: string;
+  /** Where this item's bytes live: local disk today, hybrid/cloud once synced. */
+  storage_tier?: "local" | "hybrid" | "cloud";
   organization_status?: "unorganized" | "planned" | "managed" | "needs_review";
   enrichment_attempted_at?: string | null;
 }

@@ -32,7 +32,7 @@ Deno.test("HTTP bootstrap exposes the runtime contract", async () => {
       notifications: false,
         performance_trace: false,
     },
-      schema_version: 12,
+      schema_version: 13,
     lifecycle_state: "Ready",
   });
   db.close();

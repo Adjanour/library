@@ -519,6 +519,12 @@ export class DB {
       `);
       this.conn.exec("PRAGMA user_version = 12");
     }
+    if (version < 13) {
+      try {
+        this.conn.exec("ALTER TABLE items ADD COLUMN storage_tier TEXT NOT NULL DEFAULT 'local'");
+      } catch { /* column already exists */ }
+      this.conn.exec("PRAGMA user_version = 13");
+    }
     this.conn.exec(
       "CREATE INDEX IF NOT EXISTS idx_sessions_item ON reading_sessions(item_id)",
     );
@@ -1190,8 +1196,8 @@ export class DB {
       if (!existing) {
         this.conn.prepare(`
           INSERT INTO items (title, authors, year, path, filename, type, category, tags, purpose, description,
-            publisher, language, doi, isbn, arxiv_id, content_hash, size, title_source, added_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            publisher, language, doi, isbn, arxiv_id, content_hash, size, title_source, storage_tier, added_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         `).run(
           item.title,
           item.authors,
@@ -1211,6 +1217,7 @@ export class DB {
           item.content_hash ?? "",
           item.size,
           item.title_source ?? "metadata",
+          item.storage_tier ?? "local",
         );
         const row = this.conn.prepare("SELECT last_insert_rowid() AS id")
           .get() as { id: number };
@@ -1233,7 +1240,7 @@ export class DB {
       this.conn.prepare(`
         UPDATE items SET title = ?, authors = ?, year = ?, filename = ?, type = ?,
           category = ?, tags = ?, purpose = ?, description = ?, publisher = ?,
-          language = ?, doi = ?, isbn = ?, arxiv_id = ?, content_hash = ?, size = ?,
+          language = ?, doi = ?, isbn = ?, arxiv_id = ?, content_hash = ?, size = ?, storage_tier = ?,
           missing_at = NULL, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `).run(
@@ -1253,6 +1260,7 @@ export class DB {
         value("arxiv_id", item.arxiv_id ?? ""),
         item.content_hash ?? existing.content_hash ?? "",
         item.size,
+        value("storage_tier", item.storage_tier ?? existing.storage_tier ?? "local"),
         existing.id,
       );
       if (!locked.has("title")) {
