@@ -63,6 +63,12 @@
     let showShortcutsHelp = $state(false);
     let helpKeyHandler: ((event: KeyboardEvent) => void) | null = null;
     let scrubPreview = $state<string | null>(null);
+    let scrubThumb = $state<string | null>(null);
+    const scrubThumbCache = new Map<string, string>();
+    let scrubThumbTimer: ReturnType<typeof setTimeout> | null = null;
+    let scrubSeq = 0;
+    let previewRendition: any = null;
+    let previewContainer: HTMLDivElement | null = null;
     let prevAtEnd = false;
     function noteAtEnd() {
         if (atEnd && !prevAtEnd) {
@@ -725,6 +731,41 @@
     // while "continuous" appends/prepends sections as you scroll so the
     // whole book scrolls. updateLayout() cannot swap managers, so flow
     // and spread changes recreate the rendition at the current CFI.
+    // Declare the app fonts inside every book iframe,
+    // otherwise chosen families silently fall back.
+    function registerFontHooks(candidate: any) {
+        try {
+            candidate.hooks.content.register((contents: any) => {
+                const faces: [string, string, string, string][] = [
+                    ["library-fonts-plex-400", "'IBM Plex Serif'", plexSerif400Url, "400"],
+                    ["library-fonts-plex-400-italic", "'IBM Plex Serif'", plexSerif400ItalicUrl, "400 italic"],
+                    ["library-fonts-plex-500", "'IBM Plex Serif'", plexSerif500Url, "500"],
+                    ["library-fonts-plex-600", "'IBM Plex Serif'", plexSerif600Url, "600"],
+                    ["library-fonts-plex-500-italic", "'IBM Plex Serif'", plexSerif500ItalicUrl, "500 italic"],
+                    ["library-fonts-plex-600-italic", "'IBM Plex Serif'", plexSerif600ItalicUrl, "600 italic"],
+                    ["library-fonts-newsreader-400", "'Newsreader'", newsreader400Url, "400"],
+                    ["library-fonts-newsreader-400-italic", "'Newsreader'", newsreader400ItalicUrl, "400 italic"],
+                    ["library-fonts-newsreader-500", "'Newsreader'", newsreader500Url, "500"],
+                    ["library-fonts-newsreader-600", "'Newsreader'", newsreader600Url, "600"],
+                    ["library-fonts-inter-400", "Inter", inter400Url, "400"],
+                    ["library-fonts-inter-500", "Inter", inter500Url, "500"],
+                    ["library-fonts-inter-600", "Inter", inter600Url, "600"],
+                ];
+                for (const [key, family, url, weight] of faces) {
+                    const [w, style = "normal"] = weight.split(" ");
+                    contents.appendStylesheet(key, {
+                        "@font-face": {
+                            "font-family": family,
+                            src: `url(${url}) format('woff2')`,
+                            "font-weight": w,
+                            "font-style": style,
+                        },
+                    }).catch(() => {});
+                }
+            });
+        } catch {}
+    }
+
     function buildRendition(method: EpubRenditionMethod) {
         if (!book || !viewer) throw new Error("Reader is not ready to render.");
         viewer.replaceChildren();
@@ -784,38 +825,7 @@
         });
         candidate.on("keydown", onKey);
         try { candidate.hooks.content.register(() => note("rendition-content")); } catch {}
-        // Declare the app fonts inside every book iframe,
-        // otherwise chosen families silently fall back.
-        try {
-            candidate.hooks.content.register((contents: any) => {
-                const faces: [string, string, string, string][] = [
-                    ["library-fonts-plex-400", "'IBM Plex Serif'", plexSerif400Url, "400"],
-                    ["library-fonts-plex-400-italic", "'IBM Plex Serif'", plexSerif400ItalicUrl, "400 italic"],
-                    ["library-fonts-plex-500", "'IBM Plex Serif'", plexSerif500Url, "500"],
-                    ["library-fonts-plex-600", "'IBM Plex Serif'", plexSerif600Url, "600"],
-                    ["library-fonts-plex-500-italic", "'IBM Plex Serif'", plexSerif500ItalicUrl, "500 italic"],
-                    ["library-fonts-plex-600-italic", "'IBM Plex Serif'", plexSerif600ItalicUrl, "600 italic"],
-                    ["library-fonts-newsreader-400", "'Newsreader'", newsreader400Url, "400"],
-                    ["library-fonts-newsreader-400-italic", "'Newsreader'", newsreader400ItalicUrl, "400 italic"],
-                    ["library-fonts-newsreader-500", "'Newsreader'", newsreader500Url, "500"],
-                    ["library-fonts-newsreader-600", "'Newsreader'", newsreader600Url, "600"],
-                    ["library-fonts-inter-400", "Inter", inter400Url, "400"],
-                    ["library-fonts-inter-500", "Inter", inter500Url, "500"],
-                    ["library-fonts-inter-600", "Inter", inter600Url, "600"],
-                ];
-                for (const [key, family, url, weight] of faces) {
-                    const [w, style = "normal"] = weight.split(" ");
-                    contents.appendStylesheet(key, {
-                        "@font-face": {
-                            "font-family": family,
-                            src: `url(${url}) format('woff2')`,
-                            "font-weight": w,
-                            "font-style": style,
-                        },
-                    }).catch(() => {});
-                }
-            });
-        } catch {}
+        registerFontHooks(candidate);
         return candidate;
     }
 
@@ -875,27 +885,102 @@
     }
     async function next() { return advance(1); }
     async function prev() { return advance(-1); }
-    // While dragging the scrubber, preview the destination chapter so
-    // release lands with intent instead of guesswork.
+    function sectionIndexForPercent(percent: number): number {
+        const size = book?.sections?.size ?? 0;
+        if (!size) return 0;
+        if (locationsReady && book.locations) {
+            try {
+                const cfi: string | undefined = book.locations.cfiFromPercentage(percent / 100);
+                const match = /\/6\/(\d+)/.exec(cfi ?? "");
+                if (match) return Math.min(size - 1, Math.max(0, Math.round(Number(match[1]) / 2) - 1));
+            } catch {}
+        }
+        // Locations not generated yet: estimate by section fraction.
+        return Math.round((percent / 100) * (size - 1));
+    }
+
+    function thumbCacheKey(sectionIndex: number) {
+        return `${sectionIndex}:${settings.fontFamily}:${settings.fontSize}:${settings.lineHeight}:${effectiveTheme()}`;
+    }
+
+    function ensurePreviewRendition() {
+        if (previewRendition) return previewRendition;
+        previewContainer = document.createElement("div");
+        previewContainer.setAttribute("aria-hidden", "true");
+        previewContainer.style.cssText = "position:fixed;left:16px;bottom:24px;width:480px;height:640px;opacity:0;pointer-events:none;z-index:-1;";
+        document.body.appendChild(previewContainer);
+        const preview = book.renderTo(previewContainer, {
+            width: 480,
+            height: 640,
+            method: activeMethod,
+            spread: "none",
+            flow: "paginated",
+            manager: "default",
+        });
+        const main = rendition;
+        rendition = preview;
+        registerAllThemes();
+        preview.themes.select(effectiveTheme());
+        rendition = main;
+        registerFontHooks(preview);
+        previewRendition = preview;
+        return preview;
+    }
+
+    function destroyScrubPreview() {
+        scrubSeq++;
+        if (scrubThumbTimer) { clearTimeout(scrubThumbTimer); scrubThumbTimer = null; }
+        scrubThumb = null;
+        try { previewRendition?.destroy(); } catch {}
+        previewRendition = null;
+        previewContainer?.remove();
+        previewContainer = null;
+    }
+
+    async function generateScrubThumb(sectionIndex: number) {
+        const seq = ++scrubSeq;
+        const key = thumbCacheKey(sectionIndex);
+        const cached = scrubThumbCache.get(key);
+        if (cached) { scrubThumb = cached; return; }
+        try {
+            const preview = ensurePreviewRendition();
+            await preview.display(sectionIndex);
+            await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 1200);
+                const onRendered = () => { clearTimeout(timer); preview.off?.("rendered", onRendered); resolve(); };
+                preview.on?.("rendered", onRendered);
+            });
+            if (seq !== scrubSeq) return;
+            const frame = previewContainer?.querySelector("iframe");
+            const doc = frame?.contentDocument;
+            if (!doc?.body) return;
+            try { await Promise.race([doc.fonts?.ready, new Promise((r) => setTimeout(r, 600))]); } catch {}
+            const { default: html2canvas } = await import("html2canvas");
+            const captured = await html2canvas(doc.body, { backgroundColor: THEMES[effectiveTheme()].bg, logging: false, scale: 0.6 });
+            if (seq !== scrubSeq) return;
+            // Paginated bodies lay every column side by side (scrollWidth
+            // can be tens of thousands of px); crop to the first page.
+            const pageWidth = Math.round(480 * 0.6);
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.min(pageWidth, captured.width);
+            canvas.height = captured.height;
+            canvas.getContext("2d")?.drawImage(captured, 0, 0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+            const url = canvas.toDataURL("image/jpeg", 0.72);
+            scrubThumbCache.set(key, url);
+            scrubThumb = url;
+        } catch {}
+    }
+
+    // While dragging the scrubber, preview the destination chapter (and a
+    // rendered thumbnail of its first page) so release lands with intent.
     function onScrubInput(percent: number) {
         let label = "";
         try {
-            if (locationsReady && book?.locations) {
-                const cfi: string | undefined = book.locations.cfiFromPercentage(percent / 100);
-                const match = /\/6\/(\d+)/.exec(cfi ?? "");
-                if (match) {
-                    const sectionIndex = Math.max(0, Math.round(Number(match[1]) / 2) - 1);
-                    const href = book.sections?.get?.(sectionIndex)?.href ?? "";
-                    label = tocLabelForHref(href);
-                }
-            }
-            if (!label && book?.sections?.size) {
-                // Locations not generated yet: estimate by section fraction
-                // so the preview still names a chapter near the target.
-                const sectionIndex = Math.round((percent / 100) * (book.sections.size - 1));
-                const href = book.sections?.get?.(sectionIndex)?.href ?? "";
-                label = tocLabelForHref(href);
-            }
+            const sectionIndex = sectionIndexForPercent(percent);
+            const href = book?.sections?.get?.(sectionIndex)?.href ?? "";
+            label = tocLabelForHref(href);
+            if (scrubThumbTimer) clearTimeout(scrubThumbTimer);
+            scrubThumbTimer = setTimeout(() => { void generateScrubThumb(sectionIndex); }, 220);
         } catch {}
         scrubPreview = label ? `${label} · ${percent}%` : `${percent}%`;
     }
@@ -1182,6 +1267,7 @@
 
     onDestroy(() => {
         mounted = false;
+        destroyScrubPreview();
         if (chromeTimer) clearTimeout(chromeTimer);
         window.removeEventListener("keydown", onKey);
         if (helpKeyHandler) window.removeEventListener("keydown", helpKeyHandler, true);
@@ -1394,10 +1480,15 @@
             <div class="h-full w-full origin-left bg-ink transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]" style={`transform: scaleX(${currentPercent / 100})`}></div>
         </div>
         {#if !isPdf}
-            <div class="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-4 transition-opacity duration-200" class:opacity-0={chromeHidden}>
+            <div class="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex flex-col items-center justify-center gap-2 px-4 transition-opacity duration-200" class:opacity-0={chromeHidden}>
+                {#if scrubThumb}
+                    <div class="overflow-hidden rounded-xl border border-border shadow-raised">
+                        <img src={scrubThumb} alt="" class="h-56 w-44 object-cover object-top" />
+                    </div>
+                {/if}
                 <div class="flex w-full max-w-xl items-center gap-3 rounded-full border border-border bg-surface-1/90 px-4 py-2 shadow-raised backdrop-blur" style:pointer-events={chromeHidden ? "none" : "auto"}>
                     <span class="min-w-0 flex-1 truncate text-xs text-text-secondary">{scrubPreview ?? currentChapter ?? "Reading"}</span>
-                    <input type="range" min="0" max="100" step="1" value={currentPercent} aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" oninput={(e) => onScrubInput(e.currentTarget.valueAsNumber)} onchange={(e) => { scrubPreview = null; void seekToPercent(e.currentTarget.valueAsNumber); }} />
+                    <input type="range" min="0" max="100" step="1" value={currentPercent} aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" oninput={(e) => onScrubInput(e.currentTarget.valueAsNumber)} onchange={(e) => { scrubPreview = null; destroyScrubPreview(); void seekToPercent(e.currentTarget.valueAsNumber); }} />
                     <span class="shrink-0 text-xs tabular-nums text-text-secondary">{currentPercent}%</span>
                 </div>
             </div>
