@@ -10,6 +10,29 @@ import type { Result } from "./result.ts";
 import { AppError, Err, Ok } from "./result.ts";
 import type { DB } from "./db.ts";
 import { extractDocumentContent } from "./content.ts";
+import { ARXIV_ID, extractIdentifiers } from "./core/identifiers.ts";
+import {
+  extractAuthors,
+  extractTitle,
+  extractYear,
+  PARENS,
+  splitTitleAuthor,
+  titleCaseFilename,
+  WHITESPACE,
+  YEAR_RE,
+} from "./core/naming.ts";
+import { guessCategory, guessPurpose, guessTags } from "./core/taxonomy.ts";
+
+// Re-exported for compatibility with existing importers.
+export { extractIdentifiers } from "./core/identifiers.ts";
+export {
+  extractAuthors,
+  extractTitle,
+  extractYear,
+  splitTitleAuthor,
+  titleCaseFilename,
+} from "./core/naming.ts";
+export { guessCategory, guessPurpose, guessTags } from "./core/taxonomy.ts";
 
 const SUPPORTED_EXTENSIONS: Record<string, BookType> = {
   ".pdf": "book",
@@ -18,20 +41,6 @@ const SUPPORTED_EXTENSIONS: Record<string, BookType> = {
   ".djvu": "book",
 };
 
-const ARXIV_ID = /(?<!\d)\d{4}\.\d{4,}(v\d+)?/;
-const DOI = /\b10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i;
-const ISBN_CANDIDATE =
-  /(?:ISBN(?:-1[03])?\s*:?\s*)?((?:97[89][\s-]?)?\d[\d\s-]{8,16}[\dXx])/gi;
-const YEAR_RE = /\b(?:19|20)\d{2}\b(?![.,]\d)/;
-const AUTHOR_PARENS = /\(([^)]+)\)/g;
-const ZLIBRARY_SK = /\s*\(z-library\.sk.*?\)\s*/g;
-const ZLIB_ORG = /\s*\(z-lib\.org.*?\)\s*/g;
-const ONELIB_SK = /\s*\(1lib\.sk.*?\)\s*/g;
-const ZLIBRARY_CAP = /\s*\(Z-Library\)\s*/g;
-const TRAILING_NUMS = /\s*\(\d+\)\s*$/g;
-const PARENS = /\([^)]*\)/g;
-const CLEAN_TITLE = /[_\-,.]+/g;
-const WHITESPACE = /\s+/g;
 const NON_PRINTABLE = /[\x00-\x08\x0e-\x1f\x7f-\x9f]/g;
 const INVISIBLE_FORMAT =
   `[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]`;
@@ -103,52 +112,6 @@ function evidence(
   };
 }
 
-function validISBN(value: string): boolean {
-  if (value.length === 10) {
-    let total = 0;
-    for (let i = 0; i < 10; i++) {
-      const char = value[i]!;
-      const digit = i === 9 && char === "X" ? 10 : Number(char);
-      if (!Number.isInteger(digit)) return false;
-      total += (10 - i) * digit;
-    }
-    return total % 11 === 0;
-  }
-  if (value.length === 13) {
-    let total = 0;
-    for (let i = 0; i < 13; i++) {
-      const digit = Number(value[i]);
-      if (!Number.isInteger(digit)) return false;
-      total += digit * (i % 2 === 0 ? 1 : 3);
-    }
-    return total % 10 === 0;
-  }
-  return false;
-}
-
-export function extractIdentifiers(text: string): {
-  doi: string;
-  isbn: string;
-  arxiv_id: string;
-} {
-  const doiMatch = text.match(DOI)?.[0] ?? "";
-  const doi = doiMatch.replace(/[.,;:]+$/, "").replace(/\)+$/, (suffix) => {
-    const prefix = doiMatch.slice(0, -suffix.length);
-    const opens = (prefix.match(/\(/g) ?? []).length;
-    const closes = (prefix.match(/\)/g) ?? []).length;
-    return opens > closes ? suffix.slice(0, opens - closes) : "";
-  });
-  let isbn = "";
-  for (const match of text.matchAll(ISBN_CANDIDATE)) {
-    const candidate = (match[1] ?? "").replace(/[\s-]/g, "").toUpperCase();
-    if (validISBN(candidate)) {
-      isbn = candidate;
-      break;
-    }
-  }
-  const arxiv_id = text.match(ARXIV_ID)?.[0] ?? "";
-  return { doi, isbn, arxiv_id };
-}
 
 export async function calculateContentHash(path: string): Promise<string> {
   const file = await Deno.open(path, { read: true });
@@ -191,97 +154,6 @@ function hasAuthorMarker(s: string): boolean {
   return /\b[a-z]+\d\b/.test(s);
 }
 
-const AUTHORISH = /^[A-Z][\p{L} .,'’&;–—-]{1,79}$/u;
-const AUTHOR_SUBTITLE_NOUNS =
-  /\b(edition|handbook|handbooks|guide|guides|introduction|intro|primer|principles|notes|note|volume|part|version|series|review|tutorial|coursework|course)\b/i;
-
-function looksLikeAuthor(segment: string): boolean {
-  const s = segment.trim();
-  if (!s || s.length > 80) return false;
-  if (!AUTHORISH.test(s)) return false;
-  // Articles must be standalone words; "A." in "A. M. Turing" is an initial.
-  if (/^(?:a|an|the)\s/i.test(s)) return false;
-  if (AUTHOR_SUBTITLE_NOUNS.test(s)) return false;
-  // Subtitle prose usually carries lowercase stop words between its words;
-  // author lists are name tokens, initials, and separators like "and"/"&".
-  if (/\b(the|of|with|for|in|on|to|from|by|at|a|an)\b/.test(s)) return false;
-  const words = s.split(/\s+/);
-  if (words.length > 12) return false;
-  return true;
-}
-
-export function splitTitleAuthor(
-  filename: string,
-): { title: string; authors: string } {
-  let stem = basename(filename, extname(filename));
-  stem = stem.replaceAll(ZLIBRARY_SK, "");
-  stem = stem.replaceAll(ZLIB_ORG, "");
-  stem = stem.replaceAll(ONELIB_SK, "");
-  stem = stem.replaceAll(ZLIBRARY_CAP, "");
-  stem = stem.replaceAll(TRAILING_NUMS, "");
-  stem = stem.replaceAll(PARENS, "");
-  stem = stem.replaceAll(WHITESPACE, " ").trim();
-
-  // Legacy library layout: "Author — Title" (em dash separates author first).
-  const emDash = stem.split(" — ");
-  if (emDash.length === 2 && looksLikeAuthor(emDash[0]!)) {
-    return { title: emDash[1]!.trim(), authors: emDash[0]!.trim() };
-  }
-  // Migration layout: "Title - Author" (the last " - " segment is the author).
-  const hyphen = stem.lastIndexOf(" - ");
-  if (hyphen > 0) {
-    const authorPart = stem.slice(hyphen + 3);
-    const titlePart = stem.slice(0, hyphen);
-    if (looksLikeAuthor(authorPart)) {
-      return { title: titlePart.trim(), authors: authorPart.trim() };
-    }
-  }
-  return { title: stem, authors: "" };
-}
-
-export function extractTitle(filename: string): string {
-  let title = splitTitleAuthor(filename).title;
-  title = title.replaceAll(CLEAN_TITLE, " ");
-  title = title.replaceAll(WHITESPACE, " ");
-  return title.trim();
-}
-
-function titleCaseFilename(filename: string): string {
-  let name = basename(filename, extname(filename));
-  name = name.replaceAll(/[_\-\.]/g, " ");
-  const words = name.split(/\s+/);
-  const result = words.map((w) =>
-    w.length > 0 ? w[0]!.toUpperCase() + w.slice(1).toLowerCase() : w
-  ).join(" ");
-  return result.length < 5 ? `Untitled - ${filename}` : result;
-}
-
-export function extractAuthors(filename: string): string {
-  const split = splitTitleAuthor(filename);
-  if (split.authors) return split.authors;
-  const matches = [...filename.matchAll(AUTHOR_PARENS)];
-  if (matches.length > 0) {
-    const authors = matches
-      .map((m) => m[1])
-      .filter((c) => c && !c.includes(".") && c.length > 3);
-    if (authors.length > 0) return authors.join(", ");
-  }
-  return "";
-}
-
-export function extractYear(filename: string): number {
-  const arxiv = ARXIV_ID.exec(filename);
-  if (arxiv) {
-    const year = 2000 + parseInt(arxiv[0].slice(0, 2));
-    if (year >= 2007 && year <= 2030) return year;
-  }
-  const matches = filename.replace(ARXIV_ID, "").match(YEAR_RE);
-  if (matches) {
-    const year = parseInt(matches[0]);
-    if (year >= 1900 && year <= 2030) return year;
-  }
-  return 0;
-}
 
 function decodeHtmlEntities(s: string): string {
   return s
@@ -651,250 +523,6 @@ export function parseFile(path: string): Partial<Item> {
   };
 }
 
-function wordBoundaryPattern(p: string): RegExp {
-  const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Tolerate simple plurals so "algorithm" matches "algorithms" too.
-  return new RegExp(`\\b${escaped}(?:s|es)?\\b`, "i");
-}
-
-const CATEGORY_RULES: { patterns: string[]; category: string }[] = [
-  { patterns: ["thesis", "dissertation"], category: "thesis" },
-  {
-    patterns: ["papers", "research", "arxiv", "proceedings", "journal"],
-    category: "research",
-  },
-  {
-    patterns: ["interview", "leetcode", "dsa", "coding interview"],
-    category: "interview-prep",
-  },
-  {
-    patterns: ["compiler", "interpreters", "programming language", "parser"],
-    category: "compilers",
-  },
-  {
-    patterns: ["operating system", "linux kernel", "unix", "kernel"],
-    category: "systems",
-  },
-  { patterns: ["network", "tcp", "http", "protocol"], category: "networking" },
-  {
-    patterns: ["database", "sql", "postgresql", "nosql", "redis", "mongodb"],
-    category: "databases",
-  },
-  {
-    patterns: [
-      "machine learning",
-      "deep learning",
-      "neural",
-      "artificial intelligence",
-      "llm",
-      "large language model",
-      "transformer",
-      "natural language processing",
-      "nlp",
-      "computer vision",
-      "data science",
-    ],
-    category: "machine-learning",
-  },
-  {
-    patterns: [
-      "security",
-      "cryptography",
-      "cybersecurity",
-      "vulnerability",
-      "penetration",
-    ],
-    category: "security",
-  },
-  {
-    patterns: ["docker", "kubernetes", "devops", "ci cd", "terraform", "ansible"],
-    category: "devops",
-  },
-  { patterns: ["algorithm", "data structure"], category: "algorithms" },
-  {
-    patterns: ["design pattern", "software design", "clean code", "refactoring"],
-    category: "software-design",
-  },
-  {
-    patterns: [
-      "haskell", "ocaml", "elixir", "erlang", "clojure", "lisp", "scheme",
-      "functional programming", "lambda calculus",
-    ],
-    category: "functional-programming",
-  },
-  {
-    patterns: ["rust", "zig", "systems programming"],
-    category: "systems-programming",
-  },
-  {
-    patterns: ["architecture", "distributed system", "microservice", "scalability"],
-    category: "system-design",
-  },
-  {
-    patterns: ["python", "django", "pandas", "numpy"],
-    category: "python",
-  },
-  { patterns: ["golang"], category: "go" },
-  {
-    patterns: [
-      "javascript", "react", "vue", "typescript", "node", "web",
-      "css", "html", "svelte",
-    ],
-    category: "web-dev",
-  },
-  {
-    patterns: ["management", "agile", "project management", "scrum", "leadership"],
-    category: "management",
-  },
-  {
-    patterns: [
-      "math", "numerical", "geometry", "statistics", "linear algebra",
-      "calculus", "probability",
-    ],
-    category: "mathematics",
-  },
-  {
-    patterns: ["physics", "quantum", "mechanics", "thermodynamics"],
-    category: "physics",
-  },
-  {
-    patterns: ["biology", "genetics", "neuroscience", "evolution"],
-    category: "biology",
-  },
-  {
-    patterns: ["philosophy", "african", "nkrumah", "pan african", "stoic", "ethics"],
-    category: "philosophy",
-  },
-  {
-    patterns: ["history", "historical", "ancient", "medieval"],
-    category: "history",
-  },
-  {
-    patterns: ["economics", "finance", "investing", "stock", "trading"],
-    category: "economics",
-  },
-  {
-    patterns: ["productivity", "habit", "mindfulness", "essentialism"],
-    category: "self-help",
-  },
-  {
-    patterns: ["fiction", "novel", "science fiction", "fantasy"],
-    category: "fiction",
-  },
-];
-
-// Library boilerplate that must never contribute a category or tag match:
-// container folders, author placeholders, years, ISBNs, download-site marks.
-const PATH_NOISE =
-  /(managed ?library|\/books?\/|\/papers?\/|\/theses?\/|unknown authors?|\b(19|20)\d{2}\b|\[\d+\]|z-?lib[a-z.]*)/gi;
-
-export function guessCategory(title: string, path: string, filename: string): string {
-  const haystack = `${title} ${path} ${filename}`
-    .toLowerCase()
-    .replaceAll(PATH_NOISE, " ");
-
-  for (const rule of CATEGORY_RULES) {
-    for (const p of rule.patterns) {
-      if (wordBoundaryPattern(p).test(haystack)) {
-        return rule.category;
-      }
-    }
-  }
-  return "";
-}
-
-const TAG_MAP: Record<string, string> = {
-  "textbook": "textbook",
-  "cookbook": "cookbook",
-  "guide": "guide",
-  "handbook": "handbook",
-  "tutorial": "tutorial",
-  "interview": "interview",
-  "reference": "reference",
-  "beginner": "beginner",
-  "advanced": "advanced",
-  "practical": "practical",
-  "theory": "theory",
-  "case study": "case-study",
-  "real-world": "real-world",
-  "production": "production",
-  "classic": "classic",
-  "foundational": "foundational",
-  "survey": "survey",
-  "introduction": "introductory",
-  "complete": "comprehensive",
-  "modern": "modern",
-};
-
-const TAG_WORD = /\b[\w'’-]+\b/g;
-
-export function guessTags(title: string, path: string, filename: string, ext: string): string {
-  const haystack = `${title} ${filename} ${path}`
-    .toLowerCase()
-    .replaceAll(PATH_NOISE, " ");
-  const words = new Set(haystack.match(TAG_WORD) ?? []);
-
-  const tags: string[] = [];
-  for (const [keyword, tag] of Object.entries(TAG_MAP)) {
-    // Word-boundary match on the keyword's own tokens ("case study" needs
-    // both words adjacent, so check phrase keywords on the haystack first).
-    if (keyword.includes(" ")) {
-      if (haystack.includes(keyword)) tags.push(tag);
-    } else if (words.has(keyword)) {
-      tags.push(tag);
-    }
-  }
-
-  if (/z-?lib/.test(haystack)) tags.push("ebook-download");
-
-  const edition = filename.match(/\b(\d+)(?:st|nd|rd|th) edition\b/i) ??
-    title.match(/\b(\d+)(?:st|nd|rd|th) edition\b/i);
-  if (edition) tags.push(`${edition[1]}${edition[1] === "1" ? "st" : edition[1] === "2" ? "nd" : edition[1] === "3" ? "rd" : "th"}-edition`);
-
-  const normalizedExt = ext.toLowerCase();
-  if (normalizedExt === ".epub" || normalizedExt === ".mobi") tags.push("ebook");
-  if (normalizedExt === ".djvu") tags.push("scan");
-
-  return [...new Set(tags)].join(",");
-}
-
-export function guessPurpose(
-  title: string,
-  category: string,
-  tags: string,
-  description: string,
-  filename: string,
-): string {
-  const combined =
-    (title + " " + category + " " + tags + " " + description + " " + filename)
-      .toLowerCase();
-
-  if (combined.includes("interview") || combined.includes("leetcode")) {
-    return "interview-prep";
-  }
-  if (
-    combined.includes("reference") || combined.includes("handbook") ||
-    combined.includes("documentation")
-  ) return "reference";
-  if (
-    category === "research" || combined.includes("survey") ||
-    ARXIV_ID.test(filename)
-  ) return "research";
-  if (combined.includes("thesis")) return "academic";
-  if (
-    combined.includes("textbook") || combined.includes("introduction") ||
-    combined.includes("course")
-  ) return "learning";
-  if (
-    combined.includes("cookbook") || combined.includes("practical") ||
-    combined.includes("hands-on")
-  ) return "practice";
-  if (
-    combined.includes("self help") || combined.includes("productivity") ||
-    combined.includes("habit")
-  ) return "self-improvement";
-  return "reading";
-}
 
 export async function scanDirectory(
   db: DB,

@@ -99,10 +99,57 @@ function openLibrary(item: Item, allowTitleLookup: boolean): Promise<Candidate[]
   })();
 }
 
+function parseDetails(json: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Merge duplicate candidates for the same field+value from multiple
+ * providers into one suggestion (confidence = max, providers recorded in
+ * details). Genuinely different values for a field stay separate so real
+ * conflicts still reach the review queue instead of silently multiplying.
+ */
+export function resolveCandidates(candidates: Candidate[]): Candidate[] {
+  const byKey = new Map<string, Candidate>();
+  for (const candidate of candidates) {
+    const normalized = candidate.value.toLowerCase().replace(/\s+/g, " ").trim();
+    const idKey = candidate.field === "isbn" ? normalized.replace(/[\s-]/g, "") : normalized;
+    const key = `${candidate.field}:${idKey}`;
+    const details = parseDetails(candidate.details_json);
+    const provider = text(details.provider);
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, {
+        ...candidate,
+        details_json: JSON.stringify({ ...details, providers: provider ? [provider] : [] }),
+      });
+      continue;
+    }
+    if (candidate.confidence > existing.confidence) {
+      existing.confidence = candidate.confidence;
+      existing.source = candidate.source;
+    }
+    const merged = parseDetails(existing.details_json);
+    const providers = new Set<string>(
+      Array.isArray(merged.providers)
+        ? merged.providers.filter((p): p is string => typeof p === "string")
+        : [],
+    );
+    if (provider) providers.add(provider);
+    existing.details_json = JSON.stringify({ ...merged, providers: [...providers] });
+  }
+  return [...byKey.values()];
+}
+
 /** Deliberately invoked only by an explicit user action in the item panel. */
 export function enrichItem(item: Item, allowTitleLookup = false): Promise<Candidate[]> {
   return Promise.all([
     crossref(item, allowTitleLookup).catch(() => []),
     openLibrary(item, allowTitleLookup).catch(() => []),
-  ]).then((results) => results.flat());
+  ]).then((results) => resolveCandidates(results.flat()));
 }
