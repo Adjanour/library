@@ -476,7 +476,13 @@
     }
 
     function onKey(e: KeyboardEvent) {
-        if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.defaultPrevented || e.isComposing) return;
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+            e.preventDefault();
+            if (!loading && !error) void toggleSearch();
+            return;
+        }
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.key === "Escape") {
             e.preventDefault();
             if (showSearch) void toggleSearch();
@@ -499,6 +505,7 @@
             case "=": e.preventDefault(); zoomIn(); break;
             case "-": e.preventDefault(); zoomOut(); break;
             case "0": e.preventDefault(); resetZoom(); break;
+            case "b": if (!e.repeat) void toggleBookmark(); break;
             case "t": if (!e.repeat) togglePanel("contents"); break;
         }
     }

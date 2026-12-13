@@ -5,6 +5,7 @@
     import { queryClient } from "$lib/queryClient";
     import { runtimeQueries } from "$lib/runtimeQueries";
     import ReaderWorkspace from "$lib/components/ReaderWorkspace.svelte";
+    import { toast } from "$lib/toast.svelte";
     import Select from "$lib/components/Select.svelte";
     import PdfReader from "$lib/components/PdfReader.svelte";
     import { releaseEpub, warmEpub } from "$lib/epubCache";
@@ -59,6 +60,17 @@
     let currentChapter = $state("");
     let readerMessage = $state("");
     let showSettings = $state(false);
+    let showShortcutsHelp = $state(false);
+    let helpKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+    let scrubPreview = $state<string | null>(null);
+    let prevAtEnd = false;
+    function noteAtEnd() {
+        if (atEnd && !prevAtEnd) {
+            wakeChrome();
+            toast("You reached the end");
+        }
+        prevAtEnd = atEnd;
+    }
     let showPanel = $state<"contents" | "bookmarks" | "search" | "highlights" | null>(null);
     let navigating = $state(false);
     let focusMode = $state(false);
@@ -118,6 +130,8 @@
     let progressTimer: ReturnType<typeof setTimeout> | null = null;
     let epubProgressWrite: Promise<unknown> = Promise.resolve();
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    let activeSeconds = 0;
+    let paceToastShown = false;
     let heartbeatHandler: (() => void) | null = null;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let activityHandler: (() => void) | null = null;
@@ -283,6 +297,7 @@
             const result = await api.finishReading(item.id);
             await invalidate.reading(item.id);
             await invalidate.queue();
+            toast(`Finished “${item.title}”`);
             if (mounted) onFinished?.(result.next_item_id ?? undefined);
         } catch {
             readerMessage = "Could not finish reading. Try again.";
@@ -305,6 +320,7 @@
         currentChapter = total > 0 ? `Page ${page} / ${total}` : "";
         ready = true;
         atEnd = total > 0 && page === total;
+        noteAtEnd();
     }
 
     // ── Reader settings (persisted in localStorage) ──────────────────────
@@ -730,6 +746,7 @@
             const start = location?.start;
             if (!start?.cfi) return;
             atEnd = location.end?.bin === 1;
+            noteAtEnd();
             const section = book.sections.get(start.href ?? 0);
             const chapterProgress = (start.displayed?.page?.index ?? 0) / (start.displayed?.total || 1);
             currentPercent = atEnd ? 100 : Math.min(99, Math.round(
@@ -858,6 +875,24 @@
     }
     async function next() { return advance(1); }
     async function prev() { return advance(-1); }
+    // While dragging the scrubber, preview the destination chapter so
+    // release lands with intent instead of guesswork.
+    function onScrubInput(percent: number) {
+        let label = "";
+        try {
+            if (locationsReady && book?.locations) {
+                const cfi: string | undefined = book.locations.cfiFromPercentage(percent / 100);
+                const match = /\/6\/(\d+)/.exec(cfi ?? "");
+                if (match) {
+                    const sectionIndex = Math.max(0, Math.round(Number(match[1]) / 2) - 1);
+                    const href = book.sections?.get?.(sectionIndex)?.href ?? "";
+                    label = tocLabelForHref(href);
+                }
+            }
+        } catch {}
+        scrubPreview = label ? `${label} · ${percent}%` : `${percent}%`;
+    }
+
     async function seekToPercent(percent: number) {
         if (!rendition || navigating) return;
         const p = Math.max(0, Math.min(100, percent)) / 100;
@@ -885,10 +920,18 @@
     }
 
     function onKey(e: KeyboardEvent) {
-        if (isPdf || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.defaultPrevented || e.isComposing) return;
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+            e.preventDefault();
+            if (!isPdf && ready) togglePanel("search");
+            return;
+        }
+        if (isPdf || e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.key === "Escape") {
             e.preventDefault();
-            if (pendingHighlight) {
+            if (showShortcutsHelp) {
+                showShortcutsHelp = false;
+            } else if (pendingHighlight) {
                 pendingHighlight = null;
             } else if (showSettings || showPanel) {
                 showSettings = false;
@@ -919,6 +962,8 @@
             case "+":
             case "=": e.preventDefault(); changeFontSize(1); break;
             case "-": e.preventDefault(); changeFontSize(-1); break;
+            case "0": e.preventDefault(); settings.fontSize = 100; applyTheme(); saveSettings(); break;
+            case "?": e.preventDefault(); showShortcutsHelp = !showShortcutsHelp; break;
         }
     }
 
@@ -928,6 +973,23 @@
         renditionProfile = profile;
         profile?.stage("mounted");
         window.addEventListener("keydown", onKey);
+        helpKeyHandler = (event: KeyboardEvent) => {
+            const target = event.target as Element | null;
+            if (target?.closest?.("input, select, textarea, [contenteditable]")) return;
+            if (event.key === "Escape" && showShortcutsHelp) {
+                event.preventDefault();
+                event.stopPropagation();
+                showShortcutsHelp = false;
+            } else if (event.key === "?") {
+                event.preventDefault();
+                event.stopPropagation();
+                showShortcutsHelp = !showShortcutsHelp;
+            }
+        };
+        // Capture phase: handling ?/Escape-for-the-sheet must not fall
+        // through to the reader handlers below (Escape would also close
+        // the reader itself).
+        window.addEventListener("keydown", helpKeyHandler, true);
         syncAppTheme();
         window.addEventListener("library-theme-change", syncAppTheme);
         themeMedia = window.matchMedia('(prefers-color-scheme: dark)');
@@ -949,7 +1011,14 @@
             sessionStarted = true;
         }).catch(() => {});
         const heartbeat = () => {
-            if (document.visibilityState === "visible" && !idle) void api.heartbeatReading(item.id).catch(() => {});
+            if (document.visibilityState === "visible" && !idle) {
+                void api.heartbeatReading(item.id).catch(() => {});
+                activeSeconds += 30;
+                if (activeSeconds >= 25 * 60 && !paceToastShown) {
+                    paceToastShown = true;
+                    toast("25 minutes in — nice pace.");
+                }
+            }
         };
         const markIdle = () => { idle = true; };
         const markActive = () => {
@@ -1108,6 +1177,7 @@
         mounted = false;
         if (chromeTimer) clearTimeout(chromeTimer);
         window.removeEventListener("keydown", onKey);
+        if (helpKeyHandler) window.removeEventListener("keydown", helpKeyHandler, true);
         window.removeEventListener("library-theme-change", syncAppTheme);
         themeMedia?.removeEventListener("change", syncAppTheme);
         if (heartbeatTimer) clearInterval(heartbeatTimer);
@@ -1319,8 +1389,8 @@
         {#if !isPdf}
             <div class="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-4 transition-opacity duration-200" class:opacity-0={chromeHidden}>
                 <div class="flex w-full max-w-xl items-center gap-3 rounded-full border border-border bg-surface-1/90 px-4 py-2 shadow-raised backdrop-blur" style:pointer-events={chromeHidden ? "none" : "auto"}>
-                    <span class="min-w-0 flex-1 truncate text-xs text-text-secondary">{currentChapter || "Reading"}</span>
-                    <input type="range" min="0" max="100" step="1" value={currentPercent} aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" onchange={(e) => void seekToPercent(e.currentTarget.valueAsNumber)} />
+                    <span class="min-w-0 flex-1 truncate text-xs text-text-secondary">{scrubPreview ?? currentChapter ?? "Reading"}</span>
+                    <input type="range" min="0" max="100" step="1" value={currentPercent} aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" oninput={(e) => onScrubInput(e.currentTarget.valueAsNumber)} onchange={(e) => { scrubPreview = null; void seekToPercent(e.currentTarget.valueAsNumber); }} />
                     <span class="shrink-0 text-xs tabular-nums text-text-secondary">{currentPercent}%</span>
                 </div>
             </div>
@@ -1434,6 +1504,47 @@
                 <div bind:this={viewer} style={`width:100%;height:100%;margin:0 auto;max-width:${settings.contentWidth * (settings.flow === "paginated" && settings.spread === "both" ? 2 : 1)}px`}></div>
             </div>
         </ReaderWorkspace>
+    {/if}
+
+    {#if showShortcutsHelp}
+        <div class="absolute inset-0 z-50 flex items-center justify-center p-4">
+            <button type="button" class="absolute inset-0 bg-black/45" aria-label="Close shortcuts" onclick={() => (showShortcutsHelp = false)}></button>
+            <div
+                role="dialog"
+                tabindex="-1"
+                aria-modal="true"
+                aria-label="Reader shortcuts"
+                class="ui-popover relative max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-surface-1 p-5 shadow-raised"
+            >
+                <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-medium">Reader shortcuts</h3>
+                    <button class="rounded-md p-1.5 text-text-secondary transition-colors hover:bg-surface-3 hover:text-text-primary" aria-label="Close shortcuts" onclick={() => (showShortcutsHelp = false)}>
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                    </button>
+                </div>
+                <div class="mt-4 space-y-0.5 text-sm">
+                    {#each [
+                        { keys: '→ / Space / PgDn', label: 'Next page' },
+                        { keys: '← / PgUp', label: 'Previous page' },
+                        { keys: 'Home / End', label: 'First / last page or section' },
+                        { keys: 'T', label: 'Table of contents' },
+                        { keys: 'B', label: 'Bookmark this page' },
+                        { keys: 'Ctrl/⌘ F', label: 'Find in book' },
+                        { keys: '+ / −', label: isPdf ? 'Zoom in / out' : 'Larger / smaller text' },
+                        { keys: '0', label: isPdf ? 'Reset zoom' : 'Reset text size to 100%' },
+                        ...(isPdf ? [] : [{ keys: 'F', label: 'Focus mode (EPUB only)' }]),
+                        { keys: '?', label: 'This shortcuts sheet' },
+                        { keys: 'Esc', label: 'Close panel, sheet, or reader' },
+                    ] as shortcut (shortcut.label)}
+                        <div class="flex items-center justify-between gap-3 rounded-md px-1 py-1.5">
+                            <span class="text-text-secondary">{shortcut.label}</span>
+                            <kbd class="shrink-0 rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-text-secondary">{shortcut.keys}</kbd>
+                        </div>
+                    {/each}
+                </div>
+                <p class="mt-3 text-xs text-text-muted">In the contents panel, ↑ and ↓ move between chapters.</p>
+            </div>
+        </div>
     {/if}
 </div>
 
