@@ -35,6 +35,7 @@ import {
 } from "./application/settings.ts";
 import { scanDirectory } from "./scanner.ts";
 import { FilesService } from "./application/files.ts";
+import { pruneOldVersions } from "./application/versions.ts";
 import {
   clearCloudConfig,
   defaultSecretsPath,
@@ -1023,6 +1024,15 @@ const server = Deno.serve({ port }, app.fetch);
 application.recordStage("module_to_http", performance.now() - moduleStartedAt);
 moduleReadyElapsedMs = Math.round((performance.now() - moduleStartedAt) * 100) / 100;
 application.transition("Running");
+
+// Desktop installs accumulate ~400MB per version and nothing pruned
+// them; clean up old builds in the background (keeps current + running
+// + newest backup) so launches stay fast and disks stay sane.
+void pruneOldVersions().then((result) => {
+  if (result.removed.length > 0) {
+    console.info(JSON.stringify({ event: "versions.pruned", removed: result.removed }));
+  }
+}).catch(() => {});
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   Deno.addSignalListener(signal, () => {
