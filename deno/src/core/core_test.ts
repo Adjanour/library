@@ -1,4 +1,5 @@
 import {
+  cleanAuthorList,
   extractAuthors,
   extractTitle,
   extractYear,
@@ -49,6 +50,19 @@ Deno.test("naming: extractTitle and titleCaseFilename", () => {
     "Deep Work",
     "download-site marks stripped",
   );
+});
+
+Deno.test("naming: filename parens are not authors unless name-shaped", () => {
+  assertEq(extractAuthors("(Cal Newport) Deep Work.pdf"), "Cal Newport", "real paren author kept");
+  assertEq(extractAuthors("(For Software Engineering) Some Book.pdf"), "", "series phrase rejected");
+  assertEq(extractAuthors("Some Book - Wikipedia.pdf"), "", "wikipedia token rejected");
+});
+
+Deno.test("naming: cleanAuthorList drops placeholders and numeric junk from any source", () => {
+  assertEq(cleanAuthorList("Unknown author"), "", "opf unknown creator dropped");
+  assertEq(cleanAuthorList("Cal Newport, Unknown author"), "Cal Newport", "mixed list cleaned");
+  assertEq(cleanAuthorList("1997"), "", "numeric author dropped");
+  assertEq(cleanAuthorList("Newport, Cal"), "Newport, Cal", "comma names preserved");
 });
 
 Deno.test("naming: extractYear from arXiv id and filename year", () => {

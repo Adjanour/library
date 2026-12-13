@@ -23,16 +23,26 @@ const AUTHORISH = /^[A-Z][\p{L} .,'’&;–—-]{1,79}$/u;
 const AUTHOR_SUBTITLE_NOUNS =
   /\b(edition|handbook|handbooks|guide|guides|introduction|intro|primer|principles|notes|note|volume|part|version|series|review|tutorial|coursework|course)\b/i;
 
+const NON_AUTHOR_TOKENS = new Set([
+  "wikipedia",
+  "wikimedia",
+  "unknown",
+  "various",
+  "home",
+  "anonymous",
+]);
+
 export function looksLikeAuthor(segment: string): boolean {
   const s = segment.trim();
   if (!s || s.length > 80) return false;
   if (!AUTHORISH.test(s)) return false;
+  if (NON_AUTHOR_TOKENS.has(s.toLowerCase())) return false;
   // Articles must be standalone words; "A." in "A. M. Turing" is an initial.
   if (/^(?:a|an|the)\s/i.test(s)) return false;
   if (AUTHOR_SUBTITLE_NOUNS.test(s)) return false;
   // Subtitle prose usually carries lowercase stop words between its words;
   // author lists are name tokens, initials, and separators like "and"/"&".
-  if (/\b(the|of|with|for|in|on|to|from|by|at|a|an)\b/.test(s)) return false;
+  if (/\b(the|of|with|for|in|on|to|from|by|at|a|an)\b/i.test(s)) return false;
   const words = s.split(/\s+/);
   if (words.length > 12) return false;
   return true;
@@ -91,14 +101,37 @@ export function titleCaseFilename(filename: string): string {
   return result.length < 5 ? `Untitled - ${filename}` : result;
 }
 
+/**
+ * Clean an author list from any source (embedded metadata included):
+ * drops placeholder segments ("Unknown author", "Anonymous") and pure
+ * numbers that leaked in as creators. Comma-joined lists are preserved.
+ */
+export function cleanAuthorList(authors: string | undefined): string {
+  if (!authors) return "";
+  return authors
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) =>
+      part.length > 0 && !/^(unknown|anonymous)\b/i.test(part) && !/^\d+$/.test(part)
+    )
+    .join(", ");
+}
+
 export function extractAuthors(filename: string): string {
   const split = splitTitleAuthor(filename);
   if (split.authors) return split.authors;
   const matches = [...filename.matchAll(AUTHOR_PARENS)];
   if (matches.length > 0) {
+    // Parenthesized filename text is usually a series/publisher/place, not
+    // an author — only accept candidates that look like a person's name
+    // (multi-token, author-shaped) to avoid junk like "For Software
+    // Engineering" or "1997" being stored as the author.
     const authors = matches
       .map((m) => m[1])
-      .filter((c) => c && !c.includes(".") && c.length > 3 && !/unknown author/i.test(c));
+      .filter((c): c is string =>
+        !!c && c.length > 3 && !c.includes(".") && !/unknown author/i.test(c) &&
+        c.trim().split(/\s+/).length >= 2 && looksLikeAuthor(c)
+      );
     if (authors.length > 0) return authors.join(", ");
   }
   return "";

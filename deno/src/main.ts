@@ -823,17 +823,19 @@ app.post("/api/quit", async () => {
 app.post("/api/scan", async (c) => {
   let dirs = configuredScanDirectories(db, defaultScanDirectories());
   let force = false;
+  let metadataOnly = false;
   try {
     const body = await c.req.json();
     if (body.dirs) dirs = body.dirs;
     if (body.force) force = body.force;
+    if (body.metadata_only) metadataOnly = true;
   } catch {
     // No body sent — use defaults
   }
   let total = 0;
   const result = await scanDirectory(db, dirs, (_current, t) => {
     total = t;
-  }, force);
+  }, force, metadataOnly);
   return match(result, {
     ok: ({ indexed, removed, moved }) =>
       Response.json({ indexed, removed, moved, total }),

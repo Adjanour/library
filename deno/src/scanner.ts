@@ -12,6 +12,7 @@ import type { DB } from "./db.ts";
 import { extractDocumentContent } from "./content.ts";
 import { ARXIV_ID, extractIdentifiers } from "./core/identifiers.ts";
 import {
+  cleanAuthorList,
   extractAuthors,
   extractTitle,
   extractYear,
@@ -529,6 +530,7 @@ export async function scanDirectory(
   dirs: string[],
   progress?: (current: number, total: number, filename: string) => void,
   force = false,
+  skipContent = false,
 ): Promise<Result<{ indexed: number; removed: number; moved: number }>> {
   try {
     // Collect all files on disk (recursive, max depth 10)
@@ -775,6 +777,7 @@ export async function scanDirectory(
           );
         }
 
+        item.authors = cleanAuthorList(item.authors);
         item.year = item.year || extractYear(filename);
         item.category = item.category || guessCategory(item.title ?? "", path, filename);
         item.tags = item.tags || guessTags(item.title ?? "", path, filename, ext);
@@ -821,7 +824,9 @@ export async function scanDirectory(
     // Keep the document-content index in sync with the catalog. Content is
     // indexed separately from metadata because extraction can invoke external
     // tools and is considerably more expensive than the catalog scan.
-    for (const path of diskPaths) {
+    // Metadata-only reparses (force without content) skip this loop:
+    // unchanged file hashes leave the existing content index valid.
+    for (const path of skipContent ? [] : diskPaths) {
       const itemResult = db.getItemByPath(path);
       if (!itemResult.ok) continue;
       const item = itemResult.value;
