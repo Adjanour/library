@@ -65,11 +65,16 @@
     let scrubPreview = $state<string | null>(null);
     let scrubPercent = $state<number | null>(null);
     let scrubInputEl = $state<HTMLInputElement>();
+    // Percent the user dropped the scrubber on, kept until the rendition
+    // confirms the jump (relocated) so the thumb never snaps back to the
+    // stale percent while the seek is still in flight.
+    let pendingSeekPercent = $state<number | null>(null);
+    let queuedSeekPercent: number | null = null;
     // The scrubber is uncontrolled while dragging (a bound value would
     // snap the thumb back to the pre-drag percent on every rerender);
-    // sync it from currentPercent only when not scrubbing.
+    // sync it from the last known position only when not scrubbing.
     $effect(() => {
-        if (scrubInputEl && !scrubbing) scrubInputEl.value = String(currentPercent);
+        if (scrubInputEl && !scrubbing) scrubInputEl.value = String(pendingSeekPercent ?? currentPercent);
     });
     let prevAtEnd = false;
     function noteAtEnd() {
@@ -194,7 +199,7 @@
     let sessionStarted = false;
     let sessionStart: Promise<unknown> = Promise.resolve();
     let loadingStage = $state("Opening book…");
-    const READER_BUILD = "epub-reader-8";
+    const READER_BUILD = "epub-reader-9";
     // Milestones are retained for diagnostics, but are not shown in normal
     // reader errors. This keeps recovery messages useful and non-technical.
     let trace: string[] = [];
@@ -681,7 +686,25 @@
         try {
             if (!panelPinned) await closePanel();
             rendition.resize(viewer?.clientWidth, viewer?.clientHeight);
-            await rendition.display(target);
+            try {
+                // epub.js cannot resolve range CFIs (the comma form that
+                // cfiFromPercentage and highlight ranges produce): their
+                // locationOf hangs and the rendition strands. Pick a
+                // resolvable start position — exact point when the
+                // rendered DOM verifies one, else the base element — so
+                // jumps degrade to "same paragraph" instead of wedging.
+                const displayTarget = resolvablePositionCfi(target) ?? plainPositionCfi(target);
+                await displayWithTimeout(displayTarget);
+            } catch {
+                // Still unresolved (stale saved position, pagination
+                // mismatch): fall back to the spine section the CFI points
+                // at so the reader degrades to chapter-level jumps instead
+                // of wedging.
+                const sectionIndex = sectionIndexFromCfi(target);
+                if (sectionIndex === null) throw new Error("Unresolvable location");
+                const href = book?.sections?.get?.(sectionIndex)?.href;
+                await displayWithTimeout(href ?? sectionIndex);
+            }
             if (searchMatchCfi && searchMatchCfi !== target) {
                 try { rendition.annotations.remove("highlight", searchMatchCfi); } catch {}
                 searchMatchCfi = null;
@@ -698,8 +721,16 @@
             }
         } catch {
             readerMessage = "Could not open this location.";
+            pendingSeekPercent = null;
         } finally {
             navigating = false;
+            await syncFromRendition();
+            // Safety net: the settled relocation normally clears the
+            // pending thumb target; if it never arrives, drop it shortly
+            // after so the slider always returns to the true position.
+            setTimeout(() => {
+                if (!navigating && !scrubbing) pendingSeekPercent = null;
+            }, 500);
         }
     }
 
@@ -853,6 +884,28 @@
     // navigation. Capture phase so we win over epubjs's own anchor handling.
     function registerLinkHooks(candidate: any) {
         try {
+            // Wheel over the book turns pages in paginated flow (scrolled
+            // flow scrolls natively). Trackpad momentum is ridden out by
+            // extending a rolling ignore window after each accepted turn.
+            let wheelIgnoreUntil = 0;
+            candidate.hooks.content.register((contents: any) => {
+                contents.document?.addEventListener("wheel", (event: WheelEvent) => {
+                    if (settings.flow !== "paginated") return;
+                    const dy = event.deltaY;
+                    const dx = event.deltaX;
+                    const delta = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
+                    if (Math.abs(delta) < 4) return;
+                    event.preventDefault();
+                    const now = Date.now();
+                    if (now < wheelIgnoreUntil) {
+                        wheelIgnoreUntil = now + 120;
+                        return;
+                    }
+                    wheelIgnoreUntil = now + 400;
+                    wakeChrome();
+                    void (delta > 0 ? next() : prev());
+                }, { passive: false });
+            });
             candidate.hooks.content.register((contents: any) => {
                 contents.document?.addEventListener("click", (event: Event) => {
                     const anchor = (event.target as Element | null)?.closest?.("a") as HTMLAnchorElement | null;
@@ -866,6 +919,92 @@
         } catch {}
     }
 
+    // ── Relocation handling ──────────────────────────────────────────────
+    let relocatedLatest: unknown = null;
+    let relocatedTimer: ReturnType<typeof setTimeout> | undefined;
+    // Observed per-section page totals (relocated gives them for whatever
+    // section is rendered); lets percent estimates weight big sections
+    // properly instead of dividing by spine-item count.
+    const sectionPageTotals = new Map<string, number>();
+
+    /**
+     * Percent without generated locations: weight sections by their last
+     * observed page totals (unobserved ones count as a single page). Far
+     * more honest than dividing by spine-item count, which reports 50%
+     * for the second of two sections no matter how big they are.
+     */
+    function estimatePercent(startHref: string, sectionIndex: number, pageIndex: number, pageTotal: number): number {
+        if (pageTotal > 1) sectionPageTotals.set(startHref, pageTotal);
+        let before = 0;
+        let sum = 0;
+        let observed = 0;
+        for (const section of book?.sections?.values?.() ?? []) {
+            if (section.index === sectionIndex) {
+                sum += pageTotal > 1 ? pageTotal : sectionPageTotals.get(section.href) ?? 1;
+                observed++;
+                continue;
+            }
+            const known = sectionPageTotals.get(section.href);
+            sum += known ?? 1;
+            if (known !== undefined) observed++;
+            if (section.index < sectionIndex) before += known ?? 1;
+        }
+        if (observed === 0 || sum <= 0) return 0;
+        return before + pageIndex / sum;
+    }
+
+    function processRelocated(location: any, candidate: any) {
+        note("relocated");
+        renditionProfile?.stage("first location resolved");
+        const start = location?.start;
+        if (!start?.cfi) return;
+        atEnd = location.end?.bin === 1;
+        noteAtEnd();
+        const section = book.sections.get(start.href ?? 0);
+        const pageIndex = start.displayed?.page?.index ?? 0;
+        const pageTotal = start.displayed?.total ?? 0;
+        const startHref = start.href?.split("#")[0] || "";
+        // Observed pagination truth for seeking (kept even when the fork
+        // supplies its own percentage).
+        if (pageTotal > 1 && startHref) sectionPageTotals.set(startHref, pageTotal);
+        const fraction = start.percentage ?? estimatePercent(
+            startHref,
+            section?.index ?? 0,
+            pageIndex,
+            pageTotal,
+        );
+        currentPercent = atEnd ? 100 : Math.min(99, Math.max(0, Math.round(fraction * 100)));
+        // The burst has settled: the thumb's pending target is now real.
+        if (!navigating) pendingSeekPercent = null;
+        const nextCfi = location?.start?.cfi || "";
+        report("relocated-detail", {
+            cfi: nextCfi,
+            href: start.href ?? "",
+            section_index: start.index ?? null,
+            percentage: start.percentage ?? null,
+            page_index: pageIndex,
+            page_total: pageTotal,
+            end_cfi: location?.end?.cfi ?? "",
+        });
+        if (currentCfi !== nextCfi) clearPendingSelection();
+        currentCfi = nextCfi;
+        currentHref = start.href?.split("#")[0] || "";
+        currentChapter = tocLabelForHref(currentHref);
+        if (!currentChapter) {
+            const hrefForFallback = currentHref;
+            const loadedDoc = (section as any)?.document;
+            currentChapter = headingLabelFromDoc(loadedDoc) || prettifyFileLabel(currentHref);
+            if (!headingLabelFromDoc(loadedDoc) && section?.load) {
+                section.load().then((doc: any) => {
+                    if (!mounted || rendition !== candidate || currentHref !== hrefForFallback) return;
+                    const heading = headingLabelFromDoc(doc);
+                    if (heading) currentChapter = heading;
+                }).catch(() => {});
+            }
+        }
+        queueProgressSync();
+    }
+
     function buildRendition(method: EpubRenditionMethod) {
         if (!book || !viewer) throw new Error("Reader is not ready to render.");
         viewer.replaceChildren();
@@ -877,40 +1016,32 @@
             flow: settings.flow,
             manager: settings.flow === "scrolled" ? "continuous" : "default",
         });
+        hardenRenditionQueue(candidate);
+        // Live debug handle for reproducing navigation bugs (read-only use).
+        (window as unknown as { __epubDebug?: unknown }).__epubDebug = {
+            rendition: candidate,
+            book,
+            sectionPageTotals,
+        };
         rendition = candidate;
         registerAllThemes();
         candidate.themes.select(effectiveTheme());
         candidate.on("relocated", (location: any) => {
             if (!mounted || rendition !== candidate) return;
-            note("relocated");
-            renditionProfile?.stage("first location resolved");
-            const start = location?.start;
-            if (!start?.cfi) return;
-            atEnd = location.end?.bin === 1;
-            noteAtEnd();
-            const section = book.sections.get(start.href ?? 0);
-            const chapterProgress = (start.displayed?.page?.index ?? 0) / (start.displayed?.total || 1);
-            currentPercent = atEnd ? 100 : Math.min(99, Math.round(
-                (start.percentage ?? ((section?.index ?? 0) + chapterProgress) / book.sections.size) * 100,
-            ));
-            const nextCfi = location?.start?.cfi || "";
-            if (currentCfi !== nextCfi) clearPendingSelection();
-            currentCfi = nextCfi;
-            currentHref = start.href?.split("#")[0] || "";
-            currentChapter = tocLabelForHref(currentHref);
-            if (!currentChapter) {
-                const hrefForFallback = currentHref;
-                const loadedDoc = (section as any)?.document;
-                currentChapter = headingLabelFromDoc(loadedDoc) || prettifyFileLabel(currentHref);
-                if (!headingLabelFromDoc(loadedDoc) && section?.load) {
-                    section.load().then((doc: any) => {
-                        if (!mounted || rendition !== candidate || currentHref !== hrefForFallback) return;
-                        const heading = headingLabelFromDoc(doc);
-                        if (heading) currentChapter = heading;
-                    }).catch(() => {});
-                }
-            }
-            queueProgressSync();
+            // epub.js fires relocated in bursts: every intermediate scroll
+            // step of an animated turn, every progressive layout pass of a
+            // giant section. Debounce to the last event of a burst so the
+            // percent, chapter label and progress sync settle on truth
+            // instead of flickering through transient values.
+            relocatedLatest = location;
+            if (relocatedTimer) clearTimeout(relocatedTimer);
+            relocatedTimer = setTimeout(() => {
+                relocatedTimer = undefined;
+                const latest = relocatedLatest;
+                relocatedLatest = null;
+                if (!latest || !mounted || rendition !== candidate) return;
+                processRelocated(latest, candidate);
+            }, 180);
         });
         candidate.on("rendered", () => {
             if (mounted && rendition === candidate) {
@@ -981,6 +1112,158 @@
     // covers under a two-page spread) no-op inside rendition.next(), and a
     // hung turn would wedge `navigating` forever. Race a timeout, detect
     // the no-op by CFI, and fall back to displaying the adjacent section.
+
+    // epub.js's task queue dies permanently when a queued task throws
+    // synchronously: `run()`'s continuation chain stops with `running`
+    // still true, so every later display() and even next() (also queued)
+    // hang forever. This happens when a CFI can't be converted to a range
+    // against the rendered DOM ("No startContainer found", thrown inside
+    // _display). Wrap dequeue so a sync throw settles the chain and the
+    // queue keeps flushing; the caller's own promise still hangs in that
+    // case, which displayWithTimeout covers.
+    function hardenRenditionQueue(candidate: any) {
+        const queue = candidate?.q;
+        if (!queue || queue.__libraryHardened) return;
+        queue.__libraryHardened = true;
+        const originalDequeue = queue.dequeue.bind(queue);
+        queue.dequeue = () => {
+            try {
+                const result = originalDequeue();
+                if (result && typeof (result as Promise<unknown>).then === "function") {
+                    // Tasks can also hang without throwing (epub.js emits
+                    // DISPLAY_ERROR without settling its promise): resolve
+                    // the chain past them so the queue keeps flushing;
+                    // the caller's own timeout handles the hang.
+                    return Promise.race([
+                        result,
+                        new Promise((resolve) => setTimeout(() => resolve(undefined), 15000)),
+                    ]);
+                }
+                return Promise.resolve(result);
+            } catch {
+                return Promise.resolve();
+            }
+        };
+    }
+
+    /** Race any promise with a timeout so epub.js hangs can't wedge us. */
+    function raceTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+            promise.then(
+                (value) => {
+                    clearTimeout(timer);
+                    resolve(value);
+                },
+                (error: unknown) => {
+                    clearTimeout(timer);
+                    reject(error instanceof Error ? error : new Error(String(error)));
+                },
+            );
+        });
+    }
+
+    // rendition.display() can hang forever when a CFI resolves to a node
+    // the paginator can't find: epub.js emits DISPLAY_ERROR without ever
+    // settling the promise it returned. Race every display with a timeout
+    // so navigation state can never wedge.
+    function displayWithTimeout(target: string | number, ms = 6000): Promise<void> {
+        return new Promise((resolve, reject) => {
+            if (!rendition) {
+                reject(new Error("Reader is not ready"));
+                return;
+            }
+            const timer = setTimeout(() => reject(new Error("Display timed out")), ms);
+            let task: Promise<unknown>;
+            try {
+                task = Promise.resolve(rendition.display(target as never));
+            } catch (error) {
+                clearTimeout(timer);
+                reject(error instanceof Error ? error : new Error("Display failed"));
+                return;
+            }
+            task.then(
+                () => {
+                    clearTimeout(timer);
+                    resolve();
+                },
+                (error: unknown) => {
+                    clearTimeout(timer);
+                    reject(error instanceof Error ? error : new Error("Display failed"));
+                },
+            );
+        });
+    }
+
+    /**
+     * Pull settled truth straight from the rendition. Silent programmatic
+     * seeks (scrollTo with silent=true) never emit relocated, and the
+     * debounced event path can trail behind; after a navigation resolves,
+     * currentLocation() is the authoritative position.
+     */
+    async function syncFromRendition() {
+        if (!rendition) return;
+        try {
+            const location = rendition.currentLocation?.();
+            if (location?.start?.cfi) processRelocated(location, rendition);
+        } catch { /* transitional state; the next event will land */ }
+    }
+
+    /** Spine index encoded in a standard CFI (`/6/<n>` = item ⌈n/2⌉). */
+    function sectionIndexFromCfi(cfi: string): number | null {        const match = /\/6\/(\d+)/.exec(cfi);
+        if (!match) return null;
+        const size = book?.sections?.size ?? 0;
+        if (!size) return null;
+        return Math.min(size - 1, Math.max(0, Math.round(Number(match[1]) / 2) - 1));
+    }
+
+    /**
+     * Range CFIs (the comma form that cfiFromPercentage and highlight
+     * ranges produce) hang this fork's locationOf, while the start
+     * position resolves instantly and lands on the same paragraph.
+     * Passes non-range CFIs through untouched.
+     */
+    function plainPositionCfi(cfi: string): string {
+        if (!cfi || !cfi.includes(",")) return cfi;
+        const match = /^(epubcfi\([^,]+)/.exec(cfi);
+        return match ? `${match[1]})` : cfi;
+    }
+
+    /**
+     * Pick a displayable position CFI for a range CFI by asking the
+     * rendered view itself: try base+startRange (exact point, needed when
+     * the range base is a bare step like `/4`), then the base alone.
+     * locationOf is synchronous, so this costs microseconds.
+     */
+    function resolvablePositionCfi(cfi: string): string | null {
+        if (!cfi || !cfi.includes(",")) return cfi;
+        const comma = cfi.indexOf(",");
+        const base = cfi.slice(0, comma);
+        const rest = cfi.slice(comma + 1);
+        const secondComma = rest.indexOf(",");
+        const startPart = secondComma >= 0 ? rest.slice(0, secondComma) : rest;
+        const view = (rendition as unknown as {
+            manager?: { views?: { first?: () => { locationOf?: (target: string) => { left: number; top: number } | null } } };
+        })?.manager?.views?.first?.();
+        if (!view?.locationOf) return plainPositionCfi(cfi);
+        // Forms to try, best first: the exact joined start point, the
+        // start element without its character offset (lands within the
+        // same element — fine for scrubbing), then the bare base.
+        const elementOnly = startPart.replace(/\/\d+:\d+/g, "");
+        const candidates = [
+            startPart.length > 0 ? `${base}${startPart})` : null,
+            elementOnly.length > 0 && elementOnly !== startPart ? `${base}${elementOnly})` : null,
+            plainPositionCfi(cfi),
+        ].filter((candidate): candidate is string => candidate !== null);
+        for (const candidate of candidates) {
+            try {
+                const offset = view.locationOf(candidate);
+                if (offset && (offset.left > 0 || offset.top > 0)) return candidate;
+            } catch { /* try the next form */ }
+        }
+        return null;
+    }
+
     async function advance(delta: 1 | -1) {
         if (!rendition || navigating) return;
         navigating = true;
@@ -992,12 +1275,32 @@
                     setTimeout(() => reject(new Error("Page turn timed out")), 8000),
                 ),
             ]);
+            // Relocation is debounced; give the settled event a moment to
+            // update currentCfi before judging the turn a silent no-op.
+            const deadline = Date.now() + 900;
+            while (Date.now() < deadline && currentCfi === beforeCfi) {
+                await new Promise((resolve) => setTimeout(resolve, 100));
+            }
             if (beforeCfi && currentCfi === beforeCfi) {
+                // Silent turns can skip relocated entirely — read the
+                // rendition directly before deciding the turn no-oped.
+                await syncFromRendition();
+            }
+            if (beforeCfi && currentCfi === beforeCfi) {
+                // Real no-op (fixed-layout covers no-op inside next()):
+                // step to the adjacent section — clamped, never wrapped,
+                // so a forward turn can never dump the reader back at the
+                // start of the book.
                 const section = book?.sections?.get?.(currentHref || 0);
                 const size = book?.sections?.size ?? 0;
                 if (section && size > 0) {
-                    const target = ((section.index + delta) % size + size) % size;
-                    await rendition.display(target);
+                    const target = section.index + delta;
+                    if (target >= 0 && target < size) {
+                        const adjacent = book?.sections?.get?.(target);
+                        await displayWithTimeout(adjacent?.href ?? target);
+                    } else {
+                        readerMessage = delta > 0 ? "You're on the last page." : "You're on the first page.";
+                    }
                 }
             }
         } catch {
@@ -1018,8 +1321,17 @@
                 if (match) return Math.min(size - 1, Math.max(0, Math.round(Number(match[1]) / 2) - 1));
             } catch {}
         }
-        // Locations not generated yet: estimate by section fraction.
-        return Math.round((percent / 100) * (size - 1));
+        // Locations not generated yet: weight by observed page totals so
+        // a huge final section doesn't own half the slider.
+        const sections = [...(book?.sections?.values?.() ?? [])];
+        const totals = sections.map((section) => sectionPageTotals.get(section.href) ?? 1);
+        const sum = totals.reduce((total, known) => total + known, 0);
+        let target = Math.round((percent / 100) * (sum - 1));
+        for (let i = 0; i < sections.length; i++) {
+            if (target < totals[i]) return i;
+            target -= totals[i];
+        }
+        return size - 1;
     }
 
 
@@ -1039,26 +1351,139 @@
     }
 
     async function seekToPercent(percent: number) {
-        if (!rendition || navigating) return;
-        const p = Math.max(0, Math.min(100, percent)) / 100;
-        try {
-            const cfi = locationsReady ? book?.locations?.cfiFromPercentage(p) : null;
-            if (cfi) await displayLocation(cfi);
-            else if (book?.sections?.size) {
-                await gotoSectionIndex(Math.round(p * (book.sections.size - 1)));
-            }
-        } catch {
-            readerMessage = "Could not jump to that position.";
+        if (!rendition) return;
+        const target = Math.max(0, Math.min(100, percent));
+        pendingSeekPercent = target;
+        // A seek fired while another navigation is in flight would be
+        // dropped silently; remember the latest target and run it when
+        // the current one lands so the thumb never lies about position.
+        if (navigating) {
+            queuedSeekPercent = target;
+            return;
         }
+        const p = target / 100;
+        try {
+            // Seek purely on the rendition's own geometry: generated
+            // location CFIs are unusable for display in this fork (they
+            // hang or resolve to nothing), while the observed per-section
+            // page totals plus the rendition's char-based percentage
+            // converge on the target in a couple of hops.
+            await seekByPercent(p);
+        } catch {
+            pendingSeekPercent = null;
+            readerMessage = "Could not jump to that position.";
+        } finally {
+            const queued = queuedSeekPercent;
+            queuedSeekPercent = null;
+            if (queued !== null && queued !== target) void seekToPercent(queued);
+        }
+    }
+
+    /**
+     * Percent seek without generated location CFIs. The fork's
+     * cfiFromPercentage output is unresolvable more often than not
+     * (hangs or resolves to nothing), so aim with page geometry and
+     * converge: jump, read the rendition's own char-based percentage,
+     * correct the page estimate with the observed slope, repeat. Two or
+     * three hops land within a spread of the target; no re-rendering
+     * between hops when the section is already open.
+     */
+    async function seekByPercent(p: number) {
+        if (!rendition || !book?.sections?.size) return;
+        let targetPage: number | null = null;
+        let usedPage: number | null = null;
+        let usedPct: number | null = null;
+        for (let attempt = 0; attempt < 4; attempt++) {
+            const sections = [...book.sections.values()];
+            const totals = sections.map((section) => sectionPageTotals.get(section.href) ?? 1);
+            const sum = totals.reduce((total, known) => total + known, 0);
+            if (sum <= 0) return;
+            if (targetPage === null) targetPage = p * Math.max(sum - 1, 0);
+            let sectionIdx = 0;
+            let within = targetPage;
+            while (sectionIdx < sections.length - 1 && within >= totals[sectionIdx]) {
+                within -= totals[sectionIdx];
+                sectionIdx++;
+            }
+            const section = sections[sectionIdx];
+            try {
+                if (currentHref !== section.href) {
+                    // Opening the section also records its fresh page
+                    // total (relocated fires during its layout). Section
+                    // renders are heavy — outwait them, then give the
+                    // debounced relocation a moment to record the total.
+                    await displayWithTimeout(section.href ?? sectionIdx, 14000);
+                    const deadline = Date.now() + 4000;
+                    while (
+                        Date.now() < deadline
+                        && !sectionPageTotals.has(section.href ?? "")
+                        && !navigating
+                    ) {
+                        await new Promise((resolve) => setTimeout(resolve, 120));
+                    }
+                    await syncFromRendition();
+                }
+                const manager = (rendition as unknown as {
+                    manager?: {
+                        moveTo?: (offset: { left: number; top: number }) => void;
+                        layout?: { delta?: number; divisor?: number };
+                        views?: { container?: HTMLElement };
+                    };
+                }).manager;
+                const container = manager?.views?.container;
+                const delta = manager?.layout?.delta ?? 0;
+                const sectionTotal = sectionPageTotals.get(section.href ?? "") ?? totals[sectionIdx];
+                if (manager?.moveTo && delta > 0 && container) {
+                    // Aim by live scroll geometry: the container's actual
+                    // scroll width is the section's real extent (recorded
+                    // totals can be stale after re-layouts).
+                    const maxScroll = Math.max(container.scrollWidth - container.clientWidth, delta);
+                    const maxSpread = Math.max(Math.floor(maxScroll / delta), 1);
+                    const freshTotals = sections.map((s) => sectionPageTotals.get(s.href) ?? 1);
+                    let pagesBefore = 0;
+                    for (let i = 0; i < sectionIdx; i++) pagesBefore += freshTotals[i];
+                    const target = Math.max(0, Math.min(
+                        targetPage - pagesBefore,
+                        Math.max(sectionTotal - 1, 0),
+                    ));
+                    const spread = Math.round((target / Math.max(sectionTotal - 1, 1)) * maxSpread);
+                    if (spread > 0) {
+                        manager.moveTo({ left: spread * delta, top: 0 });
+                    }
+                }
+            } catch {
+                pendingSeekPercent = null;
+                readerMessage = "Could not jump to that position.";
+                return;
+            }
+            const location = (rendition as unknown as { currentLocation?: () => { start?: { percentage?: number; cfi?: string } } }).currentLocation?.();
+            const pct = location?.start?.percentage;
+            if (typeof pct !== "number") break;
+            if (Math.abs(pct - p) < 0.015) break;
+            const observedSum = sections
+                .map((s) => sectionPageTotals.get(s.href) ?? 1)
+                .reduce((total, known) => total + known, 0);
+            if (usedPct !== null && usedPage !== null && Math.abs(pct - usedPct) > 1e-6) {
+                const slope = (targetPage - usedPage) / (pct - usedPct);
+                targetPage += (p - pct) * slope;
+            } else {
+                targetPage += (p - pct) * observedSum;
+            }
+            targetPage = Math.max(0, Math.min(observedSum - 1, targetPage));
+            usedPage = targetPage;
+            usedPct = pct;
+        }
+        await syncFromRendition();
     }
 
     async function gotoSectionIndex(index: number) {
         if (!rendition || navigating || !book?.sections?.size) return;
         navigating = true;
         try {
-            await rendition.display(Math.max(0, Math.min(index, book.sections.size - 1)));
+            await displayWithTimeout(Math.max(0, Math.min(index, book.sections.size - 1)));
         } catch {
             readerMessage = "Could not open this location.";
+            pendingSeekPercent = null;
         } finally {
             navigating = false;
         }
@@ -1230,7 +1655,7 @@
             const persistedPosition = serverLocation.indexOf("epubcfi(") === 0 ? serverLocation : "";
             let savedPosition = localPosition || persistedPosition;
             const opened = await openWithRenditionFallback({
-                timeoutMs: 6000,
+                timeoutMs: 14000,
                 onAttempt: ({ method, phase, elapsedMs, error: attemptError }) => {
                     report("rendition-attempt", {
                         method,
@@ -1245,14 +1670,23 @@
                 create: (method: EpubRenditionMethod) => buildRendition(method),
                 display: async (candidate, method) => {
                     loadingStage = savedPosition ? "Restoring position…" : "Opening first page…";
-                    try {
-                        await candidate.display(savedPosition || 0);
-                    } catch (error) {
-                        if (savedPosition) {
-                            savedPosition = "";
-                            try { localStorage.removeItem(`library:epub-position:${item.id}`); } catch {}
+                    // Ground the rendition on a displayable target first:
+                    // the section the saved CFI lives in (CFIs themselves
+                    // can hang this fork's locationOf), else the first
+                    // section. Then refine to the exact CFI best-effort.
+                    const sectionIndex = savedPosition ? sectionIndexFromCfi(savedPosition) : null;
+                    const anchorHref = sectionIndex !== null
+                        ? book?.sections?.get?.(sectionIndex)?.href ?? 0
+                        : 0;
+                    await raceTimeout(candidate.display(anchorHref), 6000, "section");
+                    if (savedPosition && sectionIndex !== null) {
+                        try {
+                            await raceTimeout(candidate.display(savedPosition), 3500, "resume");
+                        } catch {
+                            // Position precision lost; the section start is
+                            // open and future relocations re-save progress.
+                            report("resume-imprecise", { cfi: savedPosition, href: anchorHref });
                         }
-                        throw error;
                     }
                     note(`opened:${method}`);
                 },
@@ -1539,7 +1973,7 @@
                 <div class="flex w-full max-w-xl items-center gap-3 rounded-full border border-border bg-surface-1/90 px-4 py-2 shadow-raised backdrop-blur" style:pointer-events={chromeHidden ? "none" : "auto"}>
                     <span class="min-w-0 flex-1 truncate text-xs text-text-secondary">{scrubPreview ?? currentChapter ?? "Reading"}</span>
                     <input bind:this={scrubInputEl} type="range" min="0" max="100" step="1" aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" oninput={(e) => onScrubInput(e.currentTarget.valueAsNumber)} onchange={(e) => { scrubPreview = null; scrubPercent = null; scrubbing = false; void seekToPercent(e.currentTarget.valueAsNumber); }} />
-                    <span class="shrink-0 text-xs tabular-nums text-text-secondary">{scrubPercent ?? currentPercent}%</span>
+                    <span class="shrink-0 text-xs tabular-nums text-text-secondary">{scrubPercent ?? pendingSeekPercent ?? currentPercent}%</span>
                 </div>
             </div>
         {/if}
