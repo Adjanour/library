@@ -63,6 +63,14 @@
     let showShortcutsHelp = $state(false);
     let helpKeyHandler: ((event: KeyboardEvent) => void) | null = null;
     let scrubPreview = $state<string | null>(null);
+    let scrubPercent = $state<number | null>(null);
+    let scrubInputEl = $state<HTMLInputElement>();
+    // The scrubber is uncontrolled while dragging (a bound value would
+    // snap the thumb back to the pre-drag percent on every rerender);
+    // sync it from currentPercent only when not scrubbing.
+    $effect(() => {
+        if (scrubInputEl && !scrubbing) scrubInputEl.value = String(currentPercent);
+    });
     let scrubThumb = $state<string | null>(null);
     const scrubThumbCache = new Map<string, string>();
     let scrubThumbTimer: ReturnType<typeof setTimeout> | null = null;
@@ -85,11 +93,12 @@
     // focus landing in the toolbar. Panels and settings keep it visible.
     let chromeHidden = $state(false);
     let chromeTimer: ReturnType<typeof setTimeout> | undefined;
+    let scrubbing = $state(false);
     function wakeChrome() {
         chromeHidden = false;
         if (chromeTimer) clearTimeout(chromeTimer);
         chromeTimer = setTimeout(() => {
-            if (!showSettings && !showPanel) chromeHidden = true;
+            if (!showSettings && !showPanel && !scrubbing) chromeHidden = true;
         }, 2600);
     }
     function onReaderPointerMove(event: PointerEvent) {
@@ -131,6 +140,38 @@
     let searchedQuery = $state("");
     let searchError = $state("");
     let pendingHighlight = $state<{ location: string; text: string } | null>(null);
+    let pendingNote = $state("");
+    let lookupLoading = $state(false);
+    let lookupResult = $state<{ word: string; phonetic?: string; partOfSpeech?: string; definition?: string; error?: string } | null>(null);
+    const definitionCache = new Map<string, NonNullable<typeof lookupResult>>();
+    async function lookupWord() {
+        const text = pendingHighlight?.text ?? "";
+        const word = text.toLowerCase().match(/[a-z][a-z'-]{2,}/)?.[0];
+        if (!word) { lookupResult = { word: text.trim().slice(0, 40) || "—", error: "Select a single word to look it up." }; return; }
+        const cached = definitionCache.get(word);
+        if (cached) { lookupResult = cached; return; }
+        lookupLoading = true;
+        try {
+            const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
+            if (!res.ok) throw new Error("not found");
+            const data = await res.json() as Array<{ phonetic?: string; meanings?: Array<{ partOfSpeech?: string; definitions?: Array<{ definition?: string }> }> }>;
+            const first = data?.[0];
+            const meaning = first?.meanings?.find((m) => m.definitions?.[0]?.definition);
+            const result = {
+                word,
+                phonetic: first?.phonetic,
+                partOfSpeech: meaning?.partOfSpeech,
+                definition: meaning?.definitions?.[0]?.definition,
+            };
+            if (!result.definition) throw new Error("not found");
+            definitionCache.set(word, result);
+            lookupResult = result;
+        } catch {
+            lookupResult = { word, error: "No definition found — try the browser dictionary below." };
+        } finally {
+            lookupLoading = false;
+        }
+    }
     let savingHighlight = $state(false);
     let resizeObserver: ResizeObserver | null = null;
     let progressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -523,9 +564,9 @@
             styles: { fill: "#f5c542", "fill-opacity": "0.38" },
         });
     }
-    async function saveHighlight(cfiRange: string, text: string) {
+    async function saveHighlight(cfiRange: string, text: string, note = "") {
         if (!rendition || annotations.some((annotation) => annotation.cfi_range === cfiRange)) return;
-        const saved = await api.addAnnotation(item.id, { cfi_range: cfiRange, text, note: "" });
+        const saved = await api.addAnnotation(item.id, { cfi_range: cfiRange, text, note });
         annotations = [saved, ...annotations.filter((annotation) => annotation.cfi_range !== cfiRange)];
         addHighlight(cfiRange, text);
     }
@@ -566,7 +607,7 @@
         savingHighlight = true;
         readerMessage = "";
         try {
-            await saveHighlight(highlight.location, highlight.text);
+            await saveHighlight(highlight.location, highlight.text, pendingNote.trim());
             if (pendingHighlight === highlight) pendingHighlight = null;
         } catch {
             readerMessage = "Could not save highlight. Try again.";
@@ -766,6 +807,24 @@
         } catch {}
     }
 
+    // External links open in the browser instead of navigating the book
+    // iframe away from the text. Internal (fragment) links keep epubjs
+    // navigation. Capture phase so we win over epubjs's own anchor handling.
+    function registerLinkHooks(candidate: any) {
+        try {
+            candidate.hooks.content.register((contents: any) => {
+                contents.document?.addEventListener("click", (event: Event) => {
+                    const anchor = (event.target as Element | null)?.closest?.("a") as HTMLAnchorElement | null;
+                    const href = anchor?.getAttribute("href") ?? "";
+                    if (/^https?:\/\//i.test(href)) {
+                        event.preventDefault();
+                        window.open(href, "_blank", "noopener");
+                    }
+                }, true);
+            });
+        } catch {}
+    }
+
     function buildRendition(method: EpubRenditionMethod) {
         if (!book || !viewer) throw new Error("Reader is not ready to render.");
         viewer.replaceChildren();
@@ -821,11 +880,12 @@
         candidate.on("selected", (cfiRange: string, contents: any) => {
             if (!mounted || rendition !== candidate) return;
             const text = contents.window?.getSelection()?.toString().trim();
-            if (text) pendingHighlight = { location: cfiRange, text };
+            if (text) { pendingHighlight = { location: cfiRange, text }; pendingNote = ""; lookupResult = null; }
         });
         candidate.on("keydown", onKey);
         try { candidate.hooks.content.register(() => note("rendition-content")); } catch {}
         registerFontHooks(candidate);
+        registerLinkHooks(candidate);
         return candidate;
     }
 
@@ -974,6 +1034,9 @@
     // While dragging the scrubber, preview the destination chapter (and a
     // rendered thumbnail of its first page) so release lands with intent.
     function onScrubInput(percent: number) {
+        scrubbing = true;
+        scrubPercent = percent;
+        wakeChrome();
         let label = "";
         try {
             const sectionIndex = sectionIndexForPercent(percent);
@@ -1485,11 +1548,13 @@
                     <div class="overflow-hidden rounded-xl border border-border shadow-raised">
                         <img src={scrubThumb} alt="" class="h-56 w-44 object-cover object-top" />
                     </div>
+                {:else if scrubPreview}
+                    <div class="h-56 w-44 animate-pulse rounded-xl border border-border bg-surface-2 shadow-raised" aria-hidden="true"></div>
                 {/if}
                 <div class="flex w-full max-w-xl items-center gap-3 rounded-full border border-border bg-surface-1/90 px-4 py-2 shadow-raised backdrop-blur" style:pointer-events={chromeHidden ? "none" : "auto"}>
                     <span class="min-w-0 flex-1 truncate text-xs text-text-secondary">{scrubPreview ?? currentChapter ?? "Reading"}</span>
-                    <input type="range" min="0" max="100" step="1" value={currentPercent} aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" oninput={(e) => onScrubInput(e.currentTarget.valueAsNumber)} onchange={(e) => { scrubPreview = null; destroyScrubPreview(); void seekToPercent(e.currentTarget.valueAsNumber); }} />
-                    <span class="shrink-0 text-xs tabular-nums text-text-secondary">{currentPercent}%</span>
+                    <input bind:this={scrubInputEl} type="range" min="0" max="100" step="1" aria-label="Reading progress" class="reader-scrubber w-40 sm:w-56" oninput={(e) => onScrubInput(e.currentTarget.valueAsNumber)} onchange={(e) => { scrubPreview = null; scrubPercent = null; scrubbing = false; destroyScrubPreview(); void seekToPercent(e.currentTarget.valueAsNumber); }} />
+                    <span class="shrink-0 text-xs tabular-nums text-text-secondary">{scrubPercent ?? currentPercent}%</span>
                 </div>
             </div>
         {/if}
@@ -1502,9 +1567,44 @@
     {/if}
 
     {#if pendingHighlight}
-        <div class="absolute left-3 bottom-3 z-30 flex items-center gap-2 rounded border border-border bg-surface-1 p-2 text-xs shadow">
-            <button class="ui-button-primary px-3 py-1.5" disabled={savingHighlight} onclick={confirmHighlight}>{savingHighlight ? "Saving…" : "Save highlight"}</button>
-            <button class="rounded px-3 py-1.5 hover:bg-surface-3" onclick={() => pendingHighlight = null}>Dismiss selection</button>
+        <div class="absolute bottom-3 left-3 z-30 w-[min(22rem,calc(100vw-1.5rem))] rounded-xl border border-border bg-surface-1 p-3 text-xs shadow-raised">
+            {#if lookupResult}
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                        <p class="text-sm font-medium text-text-primary">{lookupResult.word}{#if lookupResult.phonetic} <span class="font-normal text-text-muted">{lookupResult.phonetic}</span>{/if}</p>
+                        {#if lookupResult.definition}
+                            <p class="mt-0.5 text-text-muted italic">{lookupResult.partOfSpeech ?? ""}</p>
+                            <p class="mt-1 leading-relaxed text-text-secondary">{lookupResult.definition}</p>
+                        {:else}
+                            <p class="mt-1 text-text-secondary">{lookupResult.error}</p>
+                        {/if}
+                    </div>
+                    <button class="shrink-0 rounded-md p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-primary" aria-label="Back to selection actions" onclick={() => (lookupResult = null)}>
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
+                    </button>
+                </div>
+                <div class="mt-2.5 flex gap-1.5">
+                    <a class="ui-button px-2.5 py-1.5" href={`https://dictionary.cambridge.org/dictionary/english/${encodeURIComponent(lookupResult.word)}`} target="_blank" rel="noopener noreferrer">Open in Cambridge Dictionary</a>
+                </div>
+            {:else}
+                <p class="line-clamp-3 leading-relaxed text-text-secondary italic">“{pendingHighlight.text}”</p>
+                <textarea
+                    bind:value={pendingNote}
+                    rows="2"
+                    placeholder="Add a note (optional)"
+                    aria-label="Highlight note"
+                    class="ui-field mt-2 w-full resize-none text-xs"
+                ></textarea>
+                <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                    <button class="ui-button-primary px-2.5 py-1.5" disabled={savingHighlight} onclick={confirmHighlight}>{savingHighlight ? "Saving…" : "Save highlight"}</button>
+                    <button class="ui-button px-2.5 py-1.5" onclick={async () => { try { await navigator.clipboard.writeText(pendingHighlight!.text); toast("Selection copied"); } catch { toast("Copy failed"); } }}>Copy</button>
+                    <button class="ui-button px-2.5 py-1.5" disabled={lookupLoading} onclick={() => void lookupWord()}>{lookupLoading ? "Looking up…" : "Define"}</button>
+                    <button class="ui-button px-2.5 py-1.5" onclick={() => { searchQuery = pendingHighlight!.text.trim().slice(0, 80); pendingHighlight = null; void togglePanel("search"); void searchBook(); }}>Find in book</button>
+                    <button class="ml-auto rounded-md p-1.5 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-primary" aria-label="Dismiss selection" title="Dismiss" onclick={() => (pendingHighlight = null)}>
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                    </button>
+                </div>
+            {/if}
         </div>
     {/if}
 
@@ -1551,7 +1651,7 @@
                     {#each searchResults as result (result.cfi)}<button class="w-full px-3 py-2 text-left text-xs text-text-secondary hover:bg-surface-3" onclick={() => displayLocation(result.cfi)}>{result.excerpt}</button>{/each}
                     {/if}
                 {:else if showPanel === "highlights"}
-                    {#if annotations.length === 0}<div class="p-4 text-xs text-text-muted">Select text in the book, then choose Save highlight.</div>{:else}{#each annotations as annotation (annotation.id)}<div class="group flex items-start gap-1 rounded hover:bg-surface-3"><button class="min-w-0 flex-1 px-3 py-2 text-left text-xs text-text-secondary" onclick={() => displayLocation(annotation.cfi_range)}>{annotation.text}</button><button class="p-2 text-text-muted opacity-0 hover:text-error group-hover:opacity-100" title="Remove highlight" aria-label="Remove highlight" onclick={() => void removeHighlight(annotation.cfi_range)}>×</button></div>{/each}{/if}
+                    {#if annotations.length === 0}<div class="p-4 text-xs text-text-muted">Select text in the book, then choose Save highlight.</div>{:else}{#each annotations as annotation (annotation.id)}<div class="group flex items-start gap-1 rounded hover:bg-surface-3"><button class="min-w-0 flex-1 px-3 py-2 text-left text-xs text-text-secondary" onclick={() => displayLocation(annotation.cfi_range)}>{annotation.text}{#if annotation.note}<span class="mt-0.5 block text-text-muted italic">“{annotation.note}”</span>{/if}</button><button class="p-2 text-text-muted opacity-0 hover:text-error group-hover:opacity-100" title="Remove highlight" aria-label="Remove highlight" onclick={() => void removeHighlight(annotation.cfi_range)}>×</button></div>{/each}{/if}
                 {:else if bookmarks.length === 0}
                     <div class="p-4 text-xs text-text-muted">Press B or use the bookmark button to save this page.</div>
                 {:else}
