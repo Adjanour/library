@@ -7,7 +7,7 @@
     "start": "deno run --allow-all src/main.ts",
     "test": "deno test --allow-all",
     "check": "deno check src/**/*.ts",
-    "desktop": "deno desktop --allow-all --include ../web/static src/main.ts",
+    "desktop": "deno desktop --allow-all --exclude-unused-npm --include ../web/static src/main.ts && sh ../scripts/trim-cef-bundle.sh ../dist/app",
     "dev:desktop": "../scripts/dev-desktop.sh",
     "build:frontend": "cd ../web/svelte && pnpm run build"
   },
