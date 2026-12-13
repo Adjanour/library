@@ -2,6 +2,7 @@ import {
   clearCloudConfig,
   cloudConfigFromEnv,
   diffManifest,
+  HybridFileStore,
   loadCloudConfig,
   manifestFromItems,
   parseListObjectsXml,
@@ -134,4 +135,58 @@ Deno.test("cloud: SigV4 signer produces a well-formed Authorization header", asy
   assert(auth.includes("SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date"), "signed headers sorted");
   assert(/Signature=[0-9a-f]{64}$/.test(auth), "64-hex signature");
   assertEq(headers["x-amz-date"], "20261213T100000Z", "amz date");
+});
+
+Deno.test("cloud: hybrid store falls back to R2 by hash and caches full downloads", async () => {
+  const config = {
+    endpoint: "https://acct.r2.cloudflarestorage.com",
+    bucket: "library-blobs",
+    accessKeyId: "AKIDEXAMPLE",
+    secretAccessKey: "secretsecretsecretsecretsecretse",
+    region: "auto",
+  };
+  const hash = `ab${"c".repeat(62)}`;
+  const body = "0123456789abcdef";
+  let fullGets = 0;
+  let seenRange = "";
+  const stubFetch = ((url: string | URL | Request, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    if (method === "HEAD") {
+      return Promise.resolve(new Response(null, {
+        status: 200,
+        headers: { "content-length": String(body.length), "last-modified": "Wed, 01 Jan 2026 00:00:00 GMT" },
+      }));
+    }
+    seenRange = headers.range ?? "";
+    if (seenRange) {
+      const match = /bytes=(\d+)-(\d+)/.exec(seenRange);
+      const slice = body.slice(Number(match![1]), Number(match![2]) + 1);
+      return Promise.resolve(new Response(slice, { status: 206 }));
+    }
+    fullGets++;
+    return Promise.resolve(new Response(body, { status: 200 }));
+  }) as typeof fetch;
+
+  const cacheDir = await Deno.makeTempDir();
+  try {
+    const store = new HybridFileStore(config, stubFetch, cacheDir);
+    const missing = { path: `${cacheDir}/nope.epub`, filename: "x.epub", content_hash: hash, size: 16 } as Item;
+
+    const stat = await store.stat(missing);
+    assertEq(stat?.ref.kind, "cloud", "stat resolves cloud ref");
+    assertEq(stat?.size, 16, "cloud size from HEAD");
+
+    const range = await store.readRange(missing, 4, 9);
+    assertEq(new TextDecoder().decode(range ?? undefined), "456789", "range bytes from R2");
+    assertEq(seenRange, "bytes=4-9", "range header forwarded");
+
+    const text1 = await new Response(await store.openStream(missing)).text();
+    assertEq(text1, body, "full stream from R2");
+    const text2 = await new Response(await store.openStream(missing)).text();
+    assertEq(text2, body, "second stream served from cache");
+    assertEq(fullGets, 1, "R2 full GET happened exactly once (cache write-through)");
+  } finally {
+    await Deno.remove(cacheDir, { recursive: true });
+  }
 });

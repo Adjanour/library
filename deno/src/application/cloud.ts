@@ -1,8 +1,14 @@
 import { dirname, join } from "@std/path";
 import type { DB } from "../db.ts";
-import { appDataRoot } from "../platform.ts";
+import { appCacheRoot, appDataRoot } from "../platform.ts";
 import type { Item } from "../types.ts";
-import { cloudKeyForHash } from "./storage.ts";
+import {
+  cloudKeyForHash,
+  LocalFileStore,
+  type BlobRef,
+  type BlobStat,
+  type FileStore,
+} from "./storage.ts";
 
 /**
  * Cloud blob sync (Phase 1): manifest diffing + S3-compatible signing for
@@ -323,6 +329,7 @@ export async function uploadMissingBlobs(
   items: Item[],
   fetchFn: typeof fetch = fetch,
   onProgress?: (done: number, total: number) => void,
+  onUploaded?: (entry: ManifestEntry) => void,
 ): Promise<CloudSyncSummary> {
   const manifest = manifestFromItems(items);
   const remote = new Set(await listRemoteKeys(config, fetchFn));
@@ -357,7 +364,158 @@ export async function uploadMissingBlobs(
     }
     uploaded++;
     bytesUploaded += entry.size;
+    onUploaded?.(entry);
     onProgress?.(uploaded, missing.length);
   }
   return { uploaded, alreadyPresent: present, bytesUploaded };
+}
+
+export function defaultCacheDir(): string {
+  return join(appCacheRoot(), "library", "blobs");
+}
+
+/**
+ * Local-first hybrid store: the item's own path, then the on-device
+ * blob cache (content-addressed downloads), then R2 by hash.
+ * Full downloads (EPUB opens) write through to the cache; range reads
+ * (PDF) stream straight from R2 without caching partial bytes.
+ */
+export class HybridFileStore implements FileStore {
+  private readonly local = new LocalFileStore();
+
+  constructor(
+    private readonly config: CloudConfig,
+    private readonly fetchFn: typeof fetch = fetch,
+    private readonly cacheDir: string = defaultCacheDir(),
+  ) {}
+
+  private cachePathFor(hash: string): string {
+    return join(this.cacheDir, "sha256", hash.slice(0, 2), hash);
+  }
+
+  private cachedItem(item: Item): Item | null {
+    if (!item.content_hash) return null;
+    return { ...item, path: this.cachePathFor(item.content_hash) };
+  }
+
+  private async signedFetch(url: string, init: { method: string; headers?: Record<string, string> }): Promise<Response> {
+    const signed = await signS3Request({
+      config: this.config,
+      method: init.method,
+      url,
+      headers: init.headers,
+    });
+    const { host: _host, ...headers } = signed;
+    return this.fetchFn(url, { method: init.method, headers });
+  }
+
+  private cloudUrl(key: string): string {
+    return `${this.config.endpoint}/${this.config.bucket}/${key}`;
+  }
+
+  async stat(item: Item): Promise<BlobStat | null> {
+    const local = await this.local.stat(item);
+    if (local) return local;
+    const cached = this.cachedItem(item);
+    if (cached) {
+      const hit = await this.local.stat(cached);
+      if (hit) return hit;
+    }
+    if (!item.content_hash) return null;
+    try {
+      const response = await this.signedFetch(this.cloudUrl(cloudKeyForHash(item.content_hash)), { method: "HEAD" });
+      if (!response.ok) return null;
+      const size = Number(response.headers.get("content-length") ?? item.size ?? 0);
+      const modified = response.headers.get("last-modified");
+      return {
+        ref: { kind: "cloud", key: cloudKeyForHash(item.content_hash) } satisfies BlobRef,
+        size,
+        mtimeMs: modified ? new Date(modified).getTime() || 0 : 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async readRange(item: Item, start: number, end: number): Promise<Uint8Array<ArrayBuffer> | null> {
+    const localBytes = await this.local.readRange(item, start, end);
+    if (localBytes) return localBytes;
+    const cached = this.cachedItem(item);
+    if (cached) {
+      const hit = await this.local.readRange(cached, start, end);
+      if (hit) return hit;
+    }
+    if (!item.content_hash) return null;
+    try {
+      const response = await this.signedFetch(this.cloudUrl(cloudKeyForHash(item.content_hash)), {
+        method: "GET",
+        headers: { range: `bytes=${start}-${end}` },
+      });
+      if (!response.ok && response.status !== 206) return null;
+      return new Uint8Array(await response.arrayBuffer()) as Uint8Array<ArrayBuffer>;
+    } catch {
+      return null;
+    }
+  }
+
+  async openStream(item: Item): Promise<ReadableStream<Uint8Array> | null> {
+    const local = await this.local.openStream(item);
+    if (local) return local;
+    const cached = this.cachedItem(item);
+    if (cached) {
+      const hit = await this.local.openStream(cached);
+      if (hit) return hit;
+    }
+    if (!item.content_hash) return null;
+    try {
+      const response = await this.signedFetch(this.cloudUrl(cloudKeyForHash(item.content_hash)), { method: "GET" });
+      if (!response.ok || !response.body) return null;
+      return this.cacheWhileStreaming(response.body, item.content_hash);
+    } catch {
+      return null;
+    }
+  }
+
+  private cacheWhileStreaming(source: ReadableStream<Uint8Array>, hash: string): ReadableStream<Uint8Array> {
+    const cachePath = this.cachePathFor(hash);
+    const tempPath = `${cachePath}.part`;
+    const reader = source.getReader();
+    let tempFile: Deno.FsFile | null = null;
+    let opening: Promise<void> | null = null;
+    const ensureTemp = () => {
+      opening ??= (async () => {
+        await Deno.mkdir(dirname(tempPath), { recursive: true });
+        tempFile = await Deno.open(tempPath, { write: true, create: true, truncate: true });
+      })();
+      return opening;
+    };
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          await ensureTemp();
+          const { done, value } = await reader.read();
+          if (done) {
+            try { tempFile?.close(); } catch { /* already closed */ }
+            tempFile = null;
+            try {
+              await Deno.rename(tempPath, cachePath);
+            } catch { /* cache is best-effort */ }
+            controller.close();
+            return;
+          }
+          if (tempFile && value.byteLength > 0) await tempFile.write(value);
+          controller.enqueue(value);
+        } catch (error) {
+          try { tempFile?.close(); } catch { /* ignore */ }
+          try { await Deno.remove(tempPath); } catch { /* ignore */ }
+          controller.error(error);
+        }
+      },
+      async cancel() {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        try { tempFile?.close(); } catch { /* ignore */ }
+        try { await Deno.remove(tempPath); } catch { /* ignore */ }
+      },
+    });
+  }
 }

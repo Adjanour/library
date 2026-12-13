@@ -572,6 +572,13 @@ export class DB {
     this.conn.prepare("DELETE FROM app_settings WHERE key = ?").run(key);
   }
 
+  /** Mark every item carrying this content hash as present in cloud storage. */
+  markCloudSynced(hash: string): void {
+    this.conn.prepare(
+      "UPDATE items SET storage_tier = 'hybrid' WHERE content_hash = ? AND storage_tier = 'local'",
+    ).run(hash);
+  }
+
   getItem(id: number): Result<Item, AppError<"NOT_FOUND" | "DATABASE">> {
     try {
       const row = this.conn.prepare("SELECT * FROM items WHERE id = ?").get(

@@ -382,11 +382,13 @@ app.put("/api/settings/cloud", async (c) => {
   const test = await testCloudConnection(parsed.config);
   if (!test.ok) return Response.json({ error: test.message }, { status: 400 });
   await saveCloudConfig(db, defaultSecretsPath(), parsed.config);
+  files.resetStore();
   return Response.json({ ...publicCloudStatus({ ...parsed.config, source: "settings" }), latencyMs: test.latencyMs });
 });
 
 app.delete("/api/settings/cloud", async () => {
   await clearCloudConfig(db);
+  files.resetStore();
   return Response.json({ configured: false, source: null });
 });
 
@@ -394,7 +396,7 @@ app.post("/api/cloud/sync", async () => {
   const config = await loadCloudConfig(db);
   if (!config) return Response.json({ error: "Cloud storage is not connected." }, { status: 400 });
   const managed = db.getAllItems().filter((item) => item.managed && !item.ignored && item.content_hash);
-  const summary = await uploadMissingBlobs(config, managed);
+  const summary = await uploadMissingBlobs(config, managed, fetch, undefined, (entry) => db.markCloudSynced(entry.hash));
   return Response.json(summary, { status: summary.error ? 502 : 200 });
 });
 
@@ -581,7 +583,7 @@ async function fileHead(c: any) {
   if (!id.ok) return Response.json({ error: "invalid id" }, { status: 400 });
   const item = files.item(id.value);
   if (!item.ok) return Response.json({ error: "not found" }, { status: 404 });
-  const stat = await files.store.stat(item.value);
+  const stat = await (await files.store()).stat(item.value);
   if (!stat) return Response.json({ error: "file not found" }, { status: 404 });
   const headers = fileMetaHeaders(item.value.filename, stat.size, stat.mtimeMs);
   return new Response(null, {
@@ -616,7 +618,7 @@ app.get("/api/file/:id", async (c) => {
   if (!id.ok) return Response.json({ error: "invalid id" }, { status: 400 });
   const item = files.item(id.value);
   if (!item.ok) return Response.json({ error: "not found" }, { status: 404 });
-  const stat = await files.store.stat(item.value);
+  const stat = await (await files.store()).stat(item.value);
   if (!stat) return Response.json({ error: "file not found" }, { status: 404 });
   const total = stat.size;
   const meta = fileMetaHeaders(item.value.filename, total, stat.mtimeMs);
@@ -637,7 +639,7 @@ app.get("/api/file/:id", async (c) => {
         end = end === null || end >= total ? total - 1 : end;
       }
       if (start >= 0 && end >= start && start < total) {
-        const bytes = await files.store.readRange(item.value, start, end);
+        const bytes = await (await files.store()).readRange(item.value, start, end);
         if (!bytes) return Response.json({ error: "file not found" }, { status: 404 });
         return new Response(bytes, {
           status: 206,
@@ -659,7 +661,7 @@ app.get("/api/file/:id", async (c) => {
   // with a full GET before switching to ranges, then aborts it. Buffering
   // a 130MB file for an aborted response stalls the event loop and wastes
   // memory; streaming makes the abort nearly free.
-  const stream = await files.store.openStream(item.value);
+  const stream = await (await files.store()).openStream(item.value);
   if (!stream) return Response.json({ error: "file not found" }, { status: 404 });
   return new Response(stream, {
     headers: {
