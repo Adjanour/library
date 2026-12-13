@@ -111,6 +111,10 @@
     function togglePanelPin() {
         panelPinned = !panelPinned;
         try { localStorage.setItem("library:panel-pinned", panelPinned ? "1" : "0"); } catch {}
+        // Pinning alone doesn't resize the pane (only open/close does at
+        // wide widths), but realign anyway so toggling the pin state
+        // after navigation also settles any stale spread offset.
+        scheduleLayoutRealign();
     }
     // Match the current spine href to a TOC entry tolerantly: epubjs
     // location hrefs and navigation hrefs can differ in leading path
@@ -521,6 +525,25 @@
         if (wasContents) contentsButton?.focus({ preventScroll: true });
     }
 
+    // Epubjs repositions pages from cached layout metrics when the pane
+    // changes size (panel pin/open/close, window resize); under CEF
+    // fractional scaling that can leave spreads misaligned by a partial
+    // page (columns clipping at both edges). Force a resize + redisplay
+    // of the current CFI after layout settles so pages always realign.
+    let layoutAlignTimer: ReturnType<typeof setTimeout> | null = null;
+    function scheduleLayoutRealign() {
+        if (isPdf) return;
+        if (layoutAlignTimer) clearTimeout(layoutAlignTimer);
+        layoutAlignTimer = setTimeout(async () => {
+            layoutAlignTimer = null;
+            if (!mounted || !rendition || navigating || !currentCfi) return;
+            try {
+                rendition.resize(viewer?.clientWidth, viewer?.clientHeight);
+                await rendition.display(currentCfi);
+            } catch {}
+        }, 160);
+    }
+
     function onTocKeydown(event: KeyboardEvent) {
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
         const buttons = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button")];
@@ -537,10 +560,12 @@
         if (isPdf) return;
         if (showPanel === panel) {
             await closePanel();
+            scheduleLayoutRealign();
             return;
         }
         showSettings = false;
         showPanel = panel;
+        scheduleLayoutRealign();
         if (panel === "contents") {
             await tick();
             panelCloseButton?.focus({ preventScroll: true });
@@ -1093,6 +1118,7 @@
         renditionProfile = profile;
         profile?.stage("mounted");
         window.addEventListener("keydown", onKey);
+        window.addEventListener("resize", scheduleLayoutRealign);
         helpKeyHandler = (event: KeyboardEvent) => {
             const target = event.target as Element | null;
             if (target?.closest?.("input, select, textarea, [contenteditable]")) return;
@@ -1297,6 +1323,8 @@
         mounted = false;
         if (chromeTimer) clearTimeout(chromeTimer);
         window.removeEventListener("keydown", onKey);
+        window.removeEventListener("resize", scheduleLayoutRealign);
+        if (layoutAlignTimer) clearTimeout(layoutAlignTimer);
         if (helpKeyHandler) window.removeEventListener("keydown", helpKeyHandler, true);
         window.removeEventListener("library-theme-change", syncAppTheme);
         themeMedia?.removeEventListener("change", syncAppTheme);
