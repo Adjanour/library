@@ -140,6 +140,14 @@
     let searchedQuery = $state("");
     let searchError = $state("");
     let pendingHighlight = $state<{ location: string; text: string } | null>(null);
+    let pendingPos = $state<{ x: number; y: number; below: boolean } | null>(null);
+    let searchMatchCfi: string | null = null;
+    function clearPendingSelection() {
+        pendingHighlight = null;
+        pendingPos = null;
+        pendingNote = "";
+        lookupResult = null;
+    }
     let pendingNote = $state("");
     let lookupLoading = $state(false);
     let lookupResult = $state<{ word: string; phonetic?: string; partOfSpeech?: string; definition?: string; error?: string } | null>(null);
@@ -608,7 +616,7 @@
         readerMessage = "";
         try {
             await saveHighlight(highlight.location, highlight.text, pendingNote.trim());
-            if (pendingHighlight === highlight) pendingHighlight = null;
+            if (pendingHighlight === highlight) clearPendingSelection();
         } catch {
             readerMessage = "Could not save highlight. Try again.";
         } finally {
@@ -648,13 +656,27 @@
         return bookmarks.some((bookmark) => bookmark.cfi === currentCfi);
     }
 
-    async function displayLocation(target: string) {
+    async function displayLocation(target: string, opts?: { searchMatch?: boolean }) {
         if (!rendition || navigating) return;
         navigating = true;
         try {
             if (!panelPinned) await closePanel();
             rendition.resize(viewer?.clientWidth, viewer?.clientHeight);
             await rendition.display(target);
+            if (searchMatchCfi && searchMatchCfi !== target) {
+                try { rendition.annotations.remove("highlight", searchMatchCfi); } catch {}
+                searchMatchCfi = null;
+            }
+            if (opts?.searchMatch) {
+                searchMatchCfi = target;
+                try {
+                    rendition.annotations.append("highlight", target, {
+                        data: {},
+                        className: "library-search-match",
+                        styles: { fill: "#5b8cff", "fill-opacity": "0.35" },
+                    });
+                } catch {}
+            }
         } catch {
             readerMessage = "Could not open this location.";
         } finally {
@@ -853,7 +875,7 @@
                 (start.percentage ?? ((section?.index ?? 0) + chapterProgress) / book.sections.size) * 100,
             ));
             const nextCfi = location?.start?.cfi || "";
-            if (currentCfi !== nextCfi) pendingHighlight = null;
+            if (currentCfi !== nextCfi) clearPendingSelection();
             currentCfi = nextCfi;
             currentHref = start.href?.split("#")[0] || "";
             currentChapter = tocLabelForHref(currentHref);
@@ -880,7 +902,29 @@
         candidate.on("selected", (cfiRange: string, contents: any) => {
             if (!mounted || rendition !== candidate) return;
             const text = contents.window?.getSelection()?.toString().trim();
-            if (text) { pendingHighlight = { location: cfiRange, text }; pendingNote = ""; lookupResult = null; }
+            if (text) {
+                pendingHighlight = { location: cfiRange, text };
+                pendingNote = "";
+                lookupResult = null;
+                pendingPos = null;
+                try {
+                    const win = contents.window;
+                    const sel = win?.getSelection();
+                    const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+                    const frameRect = (win?.frameElement as HTMLElement | null)?.getBoundingClientRect();
+                    const selRect = range?.getBoundingClientRect();
+                    if (frameRect && selRect && selRect.width > 0) {
+                        const belowTop = frameRect.top + selRect.bottom;
+                        const above = belowTop > window.innerHeight - 280;
+                        const centerX = frameRect.left + selRect.left + selRect.width / 2;
+                        pendingPos = {
+                            x: Math.max(12, Math.min(centerX - 176, window.innerWidth - 364)),
+                            y: above ? frameRect.top + selRect.top : belowTop,
+                            below: !above,
+                        };
+                    }
+                } catch {}
+            }
         });
         candidate.on("keydown", onKey);
         try { candidate.hooks.content.register(() => note("rendition-content")); } catch {}
@@ -1087,7 +1131,7 @@
             if (showShortcutsHelp) {
                 showShortcutsHelp = false;
             } else if (pendingHighlight) {
-                pendingHighlight = null;
+                clearPendingSelection();
             } else if (showSettings || showPanel) {
                 showSettings = false;
                 void closePanel();
@@ -1567,7 +1611,12 @@
     {/if}
 
     {#if pendingHighlight}
-        <div class="absolute bottom-3 left-3 z-30 w-[min(22rem,calc(100vw-1.5rem))] rounded-xl border border-border bg-surface-1 p-3 text-xs shadow-raised">
+        <div
+            class="absolute z-30 w-[min(22rem,calc(100vw-1.5rem))] rounded-xl border border-border bg-surface-1 p-3 text-xs shadow-raised"
+            class:left-3={!pendingPos}
+            class:bottom-3={!pendingPos}
+            style={pendingPos ? (pendingPos.below ? `left:${pendingPos.x}px;top:${pendingPos.y + 10}px;` : `left:${pendingPos.x}px;bottom:${window.innerHeight - pendingPos.y + 10}px;`) : undefined}
+        >
             {#if lookupResult}
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
@@ -1599,8 +1648,8 @@
                     <button class="ui-button-primary px-2.5 py-1.5" disabled={savingHighlight} onclick={confirmHighlight}>{savingHighlight ? "Saving…" : "Save highlight"}</button>
                     <button class="ui-button px-2.5 py-1.5" onclick={async () => { try { await navigator.clipboard.writeText(pendingHighlight!.text); toast("Selection copied"); } catch { toast("Copy failed"); } }}>Copy</button>
                     <button class="ui-button px-2.5 py-1.5" disabled={lookupLoading} onclick={() => void lookupWord()}>{lookupLoading ? "Looking up…" : "Define"}</button>
-                    <button class="ui-button px-2.5 py-1.5" onclick={() => { searchQuery = pendingHighlight!.text.trim().slice(0, 80); pendingHighlight = null; void togglePanel("search"); void searchBook(); }}>Find in book</button>
-                    <button class="ml-auto rounded-md p-1.5 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-primary" aria-label="Dismiss selection" title="Dismiss" onclick={() => (pendingHighlight = null)}>
+                    <button class="ui-button px-2.5 py-1.5" onclick={() => { searchQuery = pendingHighlight!.text.trim().slice(0, 80); clearPendingSelection(); void togglePanel("search"); void searchBook(); }}>Find in book</button>
+                    <button class="ml-auto rounded-md p-1.5 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-primary" aria-label="Dismiss selection" title="Dismiss" onclick={clearPendingSelection}>
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
                     </button>
                 </div>
@@ -1648,7 +1697,7 @@
                     {#if searchError}<div class="p-4 text-xs text-error" role="status">{searchError}</div>{/if}
                     {#if searchedQuery && searchedQuery === searchQuery.trim()}
                     {#if searchResults.length === 0}<div class="p-4 text-xs text-text-muted" role="status">No matches found.</div>{/if}
-                    {#each searchResults as result (result.cfi)}<button class="w-full px-3 py-2 text-left text-xs text-text-secondary hover:bg-surface-3" onclick={() => displayLocation(result.cfi)}>{result.excerpt}</button>{/each}
+                    {#each searchResults as result (result.cfi)}<button class="w-full px-3 py-2 text-left text-xs text-text-secondary hover:bg-surface-3" onclick={() => displayLocation(result.cfi, { searchMatch: true })}>{result.excerpt}</button>{/each}
                     {/if}
                 {:else if showPanel === "highlights"}
                     {#if annotations.length === 0}<div class="p-4 text-xs text-text-muted">Select text in the book, then choose Save highlight.</div>{:else}{#each annotations as annotation (annotation.id)}<div class="group flex items-start gap-1 rounded hover:bg-surface-3"><button class="min-w-0 flex-1 px-3 py-2 text-left text-xs text-text-secondary" onclick={() => displayLocation(annotation.cfi_range)}>{annotation.text}{#if annotation.note}<span class="mt-0.5 block text-text-muted italic">“{annotation.note}”</span>{/if}</button><button class="p-2 text-text-muted opacity-0 hover:text-error group-hover:opacity-100" title="Remove highlight" aria-label="Remove highlight" onclick={() => void removeHighlight(annotation.cfi_range)}>×</button></div>{/each}{/if}
