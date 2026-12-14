@@ -536,17 +536,29 @@
     // page (columns clipping at both edges). Force a resize + redisplay
     // of the current CFI after layout settles so pages always realign.
     let layoutAlignTimer: ReturnType<typeof setTimeout> | null = null;
+    let layoutAlignRetries = 0;
     function scheduleLayoutRealign() {
         if (isPdf) return;
         if (layoutAlignTimer) clearTimeout(layoutAlignTimer);
-        layoutAlignTimer = setTimeout(async () => {
-            layoutAlignTimer = null;
-            if (!mounted || !rendition || navigating || !currentCfi) return;
-            try {
-                rendition.resize(viewer?.clientWidth, viewer?.clientHeight);
-                await rendition.display(currentCfi);
-            } catch {}
-        }, 160);
+        layoutAlignRetries = 0;
+        layoutAlignTimer = setTimeout(runLayoutRealign, 160);
+    }
+    async function runLayoutRealign() {
+        layoutAlignTimer = null;
+        if (!mounted || !rendition || !currentCfi) return;
+        // A navigation in flight used to silently drop the realign; retry
+        // briefly instead so a panel toggle during a turn still settles.
+        if (navigating && layoutAlignRetries < 12) {
+            layoutAlignRetries++;
+            layoutAlignTimer = setTimeout(runLayoutRealign, 160);
+            return;
+        }
+        layoutAlignRetries = 0;
+        try {
+            rendition.resize(viewer?.clientWidth, viewer?.clientHeight);
+            await displayWithTimeout(currentCfi, 4000);
+        } catch { /* snap below still runs on the last good layout */ }
+        snapSpreadToDelta();
     }
 
     function onTocKeydown(event: KeyboardEvent) {
@@ -1003,6 +1015,49 @@
             }
         }
         queueProgressSync();
+        snapSpreadToDelta();
+    }
+
+    /**
+     * Spread alignment guard (paginated, horizontal, ltr only). epub.js
+     * positions spreads by delta multiples, but several of its paths can
+     * settle off-grid: moveTo clamps to scrollWidth-delta at the end of a
+     * section (not a delta multiple when content is an odd page count),
+     * resize/recreate races measure delta mid-transition, and scrollBy
+     * preserves any pre-existing offset forever. The visible symptom is
+     * columns clipping at both screen edges (2026-12-13 screenshot).
+     * Paginated mode has no free user scroll, so snapping the settled
+     * position to the nearest delta multiple can never fight the reader.
+     */
+    function snapSpreadToDelta(): boolean {
+        if (settings.flow !== "paginated" || !rendition) return false;
+        try {
+            const manager = (rendition as unknown as {
+                manager?: {
+                    scrollTo?: (x: number, y: number, silent?: boolean) => void;
+                    layout?: { delta?: number; direction?: string; axis?: string };
+                    views?: { container?: HTMLElement };
+                };
+            }).manager;
+            const container = manager?.views?.container;
+            const delta = manager?.layout?.delta ?? 0;
+            if (!container || !(delta > 0)) return false;
+            if (manager?.layout?.direction !== "ltr") return false;
+            if (manager?.layout?.axis && manager.layout.axis !== "horizontal") return false;
+            const current = container.scrollLeft;
+            const maxScroll = Math.max(container.scrollWidth - container.clientWidth, 0);
+            const target = Math.min(Math.round(current / delta) * delta, maxScroll);
+            if (Math.abs(current - target) <= 2) return false;
+            if (typeof manager?.scrollTo === "function") {
+                manager.scrollTo(target, container.scrollTop, true);
+            } else {
+                container.scrollLeft = target;
+            }
+            report("spread-snapped", { from: Math.round(current), to: Math.round(target), delta: Math.round(delta) });
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     function buildRendition(method: EpubRenditionMethod) {
@@ -1456,9 +1511,20 @@
                 readerMessage = "Could not jump to that position.";
                 return;
             }
-            const location = (rendition as unknown as { currentLocation?: () => { start?: { percentage?: number; cfi?: string } } }).currentLocation?.();
-            const pct = location?.start?.percentage;
-            if (typeof pct !== "number") break;
+            const location = (rendition as unknown as { currentLocation?: () => { start?: { percentage?: number; cfi?: string; href?: string; displayed?: { page?: { index?: number }; total?: number } } } }).currentLocation?.();
+            let pct = location?.start?.percentage;
+            if (typeof pct !== "number") {
+                // Locations not generated yet: the fork reports no
+                // percentage (its definition switches on when generation
+                // lands). Converge on our geometry estimate instead of
+                // stopping after the first hop.
+                const st = location?.start;
+                const href = (st?.href ?? "").split("#")[0] || "";
+                const pageIndex = st?.displayed?.page?.index ?? 0;
+                const pageTotal = st?.displayed?.total ?? 0;
+                const idx = book.sections.get(href)?.index ?? sectionIdx;
+                pct = estimatePercent(href, idx, pageIndex, pageTotal);
+            }
             if (Math.abs(pct - p) < 0.015) break;
             const observedSum = sections
                 .map((s) => sectionPageTotals.get(s.href) ?? 1)
@@ -1716,7 +1782,14 @@
             // map; generate it during idle time, off the opening path.
             const scheduleIdle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback?.bind(window);
             const generateLocations = () => {
-                book?.locations?.generate(1024)?.then(() => { locationsReady = true; })?.catch(() => {});
+                const startedAt = performance.now();
+                book?.locations?.generate(1024)?.then(() => {
+                    locationsReady = true;
+                    report("locations-generated", {
+                        durationMs: Math.round(performance.now() - startedAt),
+                        size: book?.locations?.size ?? 0,
+                    });
+                })?.catch(() => {});
             };
             if (scheduleIdle) scheduleIdle(generateLocations, { timeout: 3000 });
             else setTimeout(generateLocations, 1200);
