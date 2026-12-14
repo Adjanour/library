@@ -86,13 +86,24 @@ implication. Sibling indices shift, so generated CFIs address nodes that do not
 exist in the rendered DOM. `findNode` then returns null and the failures above
 trigger — content-dependent, not universal.
 
-Measured (raw `rendition.display(cfiFromPercentage(p))`, 3.5s race):
+Measured (raw `rendition.display(cfiFromPercentage(p))`, 3.5s race), pristine fork:
 
 | Book | Range CFI display |
 |---|---|
 | Synthetic Giant (plain paragraphs) | **resolved, 41 ms**, landed 59.8% for 60% target |
-| Synthetic Table Heavy (stray `<p>` in `<table>`, `<pre>`) | **hangs** (>3.5 s timeout) |
+| Synthetic Table Heavy (well-formed; stray `<p>` in `<table>`, `<pre>`) | **resolved, 25 ms**, landed 59.7% — *not* a discriminator (see correction below) |
 | Operating Systems Principles (real, table/code-heavy) | **hangs** (>3.5 s timeout), both range forms |
+
+A/B with the vendored parser patch (patch 5): the real book's CFIs shift
+(`/1324`→`/1392`, `/570`→`/618` — the HTML-parsed tree genuinely differs) and
+both range displays now resolve (596 ms → 61.2%, 139 ms → 19.3%). The
+table-heavy synthetic resolves on both forks; an earlier "hang" observed with
+it was an artifact of a malformed generator (a bare `<` in a `<pre>` made the
+XHTML unparseable) and is retracted. The synthetic's stray-paragraph tables
+apparently still resolve to *a* node under the wrong indices (close landing),
+whereas the real book's deeper table structures produce paths that don't
+resolve at all. Parser divergence remains the best explanation for the real
+book; the synthetic just doesn't trigger the fatal variant.
 
 Plain position CFIs minted from the *rendered* DOM (everything `relocated`
 reports, selections) are self-consistent and resolve in ~1 ms. Conclusion:
@@ -123,7 +134,11 @@ is fractional (720.5) — measured aligned in Chromium at DSF 1 / 1.25 / 1.5:
 `scrollLeft mod pageWidth == 0` after open, turns, and seeks in every probe.
 
 The 2026-12-13 screenshot (columns clipped at *both* edges, offset ≈0.36 page
-pitch) therefore does **not** reproduce in Chromium at any tested scale. In CEF
+pitch) therefore does **not** reproduce in Chromium at any tested scale.
+**Update (same day, from the user): the clipped spread was produced by toggling
+the contents panel** — consistent with the resize/realign race (epub.js
+re-measures layout mid-transition; our previous realign also dropped silently
+when a navigation was in flight). In CEF
 it plausibly arises from the paths above (moveTo clamp, resize races measuring
 mid-transition deltas, scrollBy preserving offsets), possibly amplified by CEF
 fractional scaling — unconfirmed without interactive CEF tooling. Shipped
@@ -184,23 +199,21 @@ only until locations land.
   displayed-page estimate instead of stopping after one hop.
 - `locations-generated` timing diagnostic.
 
-## Vendor decision — recommendation
+## Vendor decision — outcome (2026-12-14)
 
-**Stay wrapper-based on the pinned fork; don't vendor yet.** The wrapper surface
-is now well-defined (queue hardening, display timeouts, seek geometry, snap
-guard, resume grounding) and versions cleanly. Vendoring buys durable fixes for
-items 1–3 but saddles us with rebasing a 19k-line dist per upstream release.
-Cheaper path: file the three fork bugs upstream with the synthetic repros
-(priorities: parser-divergence locations, `_display` reject, queue try/catch) —
-the table-heavy synthetic exists precisely to make that report shareable.
-Revisit vendoring if the fork stalls or a fix blocks a release. This needs the
-maintainer's call before any vendoring work starts.
+**Decision: vendor and own the patches.** The package now lives at
+`web/svelte/vendor/epub-js` (0.3.98+library.1) via a `file:` dependency, with
+patches 1–5 documented in its `PATCHES.md`. Reader-side wrappers remain as
+belt-and-braces until the patched fork soaks in the desktop shell. (The
+wrapper-only alternative considered here is superseded by that decision;
+upstream reports with the synthetic repros remain a nice-to-have.)
 
 ## Open items
 
 1. Interactive CEF repro of P0 (needs xdotool/XTest or CEF remote debugging in
-   the desktop shell; ask for exact repro steps: panel toggle? resize? font
-   change mid-book?).
+   the desktop shell). Trigger confirmed by the user: **contents panel
+   toggle**; snap guard + moveTo clamp patch mitigate, CEF-side root cause
+   (fractional-delta/resize race) still to pin down with an instrumented run.
 2. Field data from `locations-generated` on table/code-heavy books.
 3. Continuous-mode `currentLocation()` cost at 60% depth in a giant section.
 4. Gate `window.__epubDebug` behind a diagnostics flag instead of shipping it

@@ -28,10 +28,13 @@
 		"@fontsource/ibm-plex-serif": "^5.3.0",
 		"@fontsource/inter": "^5.3.1",
 		"@fontsource/newsreader": "^5.3.1",
-		"@intity/epub-js": "^0.3.98",
+		"@intity/epub-js": "file:./vendor/epub-js",
 		"@tanstack/svelte-query": "^5.90.2",
 		"jszip": "^3.10.1",
 		"localforage": "^1.10.0",
 		"pdfjs-dist": "^5.7.284"
+	},
+	"pnpm": {
+		"onlyBuiltDependencies": ["es5-ext"]
 	}
 }

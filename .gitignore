@@ -1,6 +1,9 @@
 bin/
 node_modules/
 dist/
+# Vendored epub-js ships its readable dist bundle in the repo (patched fork).
+!web/svelte/vendor/epub-js/dist/
+!web/svelte/vendor/epub-js/dist/**
 *.db
 web/static/
 web/svelte/.svelte-kit/

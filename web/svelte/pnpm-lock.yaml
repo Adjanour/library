@@ -21,8 +21,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@intity/epub-js':
-        specifier: ^0.3.98
-        version: 0.3.98
+        specifier: file:./vendor/epub-js
+        version: file:vendor/epub-js
       '@tanstack/svelte-query':
         specifier: ^5.90.2
         version: 5.90.2(svelte@5.57.1)
@@ -145,8 +145,8 @@ packages:
   '@fontsource/newsreader@5.3.1':
     resolution: {integrity: sha512-J5p6/1kMOBRwz09Jg+7S2TI3nIe/zYrIIW9ZK1LA4Xm2onRR2vd5BYMoisQ3/jeu/i9bzbTuf6i8b6BJCrdRdw==}
 
-  '@intity/epub-js@0.3.98':
-    resolution: {integrity: sha512-ljDtKgJZqi736oIXEqF40vsirGSRhEIbjcf830W97Wt2asDoObzKqhMMiF3BLKQ6+BE0QDOdjbk5E0wWsCobVA==}
+  '@intity/epub-js@file:vendor/epub-js':
+    resolution: {directory: vendor/epub-js, type: directory}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1263,7 +1263,7 @@ snapshots:
 
   '@fontsource/newsreader@5.3.1': {}
 
-  '@intity/epub-js@0.3.98':
+  '@intity/epub-js@file:vendor/epub-js':
     dependencies:
       assert: 2.1.0
       event-emitter: 0.3.5
