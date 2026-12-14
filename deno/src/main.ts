@@ -72,7 +72,7 @@ app.use("/api/*", async (context, next) => {
 });
 const databaseStartedAt = performance.now();
 const db = new DB(Deno.env.get("LIBRARY_DB_PATH") || undefined);
-const APP_VERSION = "0.3.2";
+const APP_VERSION = "0.3.3";
 const application = new Application(db);
 application.recordStage("database", performance.now() - databaseStartedAt);
 application.transition("DatabaseReady");
