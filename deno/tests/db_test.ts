@@ -994,7 +994,10 @@ Deno.test("search cursor continues without duplicating rows and returns facets",
     const [title, category] of [["Same title A", "research"], [
       "Same title B",
       "research",
-    ], ["Another title", "learning"]] as const
+    ], ["Another title", "learning"], [
+      "Zzz ‘curly’ “quotes” — naïve café",
+      "learning",
+    ]] as const
   ) {
     db.connection.prepare(
       "INSERT INTO items (title, path, filename, category) VALUES (?, ?, ?, ?)",
@@ -1033,6 +1036,19 @@ Deno.test("search cursor continues without duplicating rows and returns facets",
       );
       assertEquals(research?.count, 2);
     }
+  }
+  // Regression: a page whose last title has non-Latin1 characters
+  // must still encode its next cursor (bare btoa threw here).
+  const page = db.search({ ...query, page: 2, limit: 2 });
+  assert(page.ok);
+  if (page.ok) {
+    assertEquals(page.value.items.length, 2);
+    assertEquals(page.value.next_cursor !== null, true);
+    const after = db.search({
+      ...query,
+      cursor: page.value.next_cursor ?? undefined,
+    });
+    assert(after.ok);
   }
   db.close();
 });

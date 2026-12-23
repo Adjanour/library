@@ -68,7 +68,16 @@ export type QueueItemInput =
   >;
 
 function encodeCursor(cursor: SearchCursor): string {
-  return btoa(JSON.stringify(cursor)).replaceAll("+", "-").replaceAll("/", "_")
+  // UTF-8 encode first: cursor values carry item titles, which may
+  // contain characters outside Latin1 (curly quotes, accents) that
+  // make bare btoa() throw InvalidCharacterError.
+  const bytes = new TextEncoder().encode(JSON.stringify(cursor));
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_")
     .replaceAll("=", "");
 }
 
@@ -76,7 +85,9 @@ function decodeCursor(value: string): SearchCursor | null {
   try {
     const raw = value.replaceAll("-", "+").replaceAll("_", "/");
     const padded = raw + "=".repeat((4 - (raw.length % 4)) % 4);
-    const parsed = JSON.parse(atob(padded)) as SearchCursor;
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as SearchCursor;
     if (
       !parsed || typeof parsed.id !== "number" ||
       typeof parsed.sort !== "string"
