@@ -47,6 +47,10 @@ export const runtimeQueries = {
     queryKey: queryKeys.metadataReview,
     queryFn: ({ signal }: { signal: AbortSignal }) => api.pendingMetadataSuggestions(signal),
   }),
+  metadataReviewCount: () => ({
+    queryKey: queryKeys.metadataReviewCount,
+    queryFn: ({ signal }: { signal: AbortSignal }) => api.pendingMetadataSuggestionCount(signal),
+  }),
   stats: () => ({
     queryKey: queryKeys.stats,
     queryFn: ({ signal }: { signal: AbortSignal }) => api.stats(signal),

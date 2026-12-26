@@ -193,6 +193,11 @@ app.get("/api/items/:id/suggestions", (c) => {
 });
 
 app.get(
+  "/api/metadata-suggestions/pending/count",
+  () => Response.json({ count: library.pendingSuggestionCount() }),
+);
+
+app.get(
   "/api/metadata-suggestions/pending",
   () => Response.json(library.pendingSuggestions()),
 );

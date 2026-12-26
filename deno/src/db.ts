@@ -539,6 +539,15 @@ export class DB {
     this.conn.exec(
       "CREATE INDEX IF NOT EXISTS idx_sessions_item ON reading_sessions(item_id)",
     );
+    this.conn.exec(
+      "CREATE INDEX IF NOT EXISTS idx_reading_sessions_item_started ON reading_sessions(item_id, started_at)",
+    );
+    this.conn.exec(
+      "CREATE INDEX IF NOT EXISTS idx_reading_sessions_started ON reading_sessions(started_at)",
+    );
+    this.conn.exec(
+      "CREATE INDEX IF NOT EXISTS idx_reading_progress_status ON reading_progress(status, last_read_at)",
+    );
 
     this.conn.exec(`
       CREATE TABLE IF NOT EXISTS reading_queue (
@@ -1485,6 +1494,15 @@ export class DB {
       pending: Math.max(0, total - indexed - truncated - needsOcr - failed - unavailable),
       total,
     };
+  }
+
+  countPendingMetadataSuggestions(): number {
+    const row = this.conn.prepare(`
+      SELECT COUNT(*) as c FROM metadata_suggestions ms
+      JOIN items i ON i.id = ms.item_id
+      WHERE ms.status = 'pending' AND i.ignored = 0
+    `).get() as { c: number };
+    return row.c;
   }
 
   getPendingMetadataSuggestions(): PendingMetadataSuggestion[] {

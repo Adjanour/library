@@ -37,6 +37,9 @@ export class LibraryService {
   pendingSuggestions() {
     return this.db.getPendingMetadataSuggestions();
   }
+  pendingSuggestionCount() {
+    return this.db.countPendingMetadataSuggestions();
+  }
   relatedCopies(id: number) {
     return this.db.getRelatedCopies(id);
   }

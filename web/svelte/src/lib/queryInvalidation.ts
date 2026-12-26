@@ -21,6 +21,7 @@ export const invalidate = {
     queryClient.invalidateQueries({ queryKey: queryKeys.item(itemId) }),
     queryClient.invalidateQueries({ queryKey: ["catalog"] }),
     queryClient.invalidateQueries({ queryKey: queryKeys.metadataReview }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.metadataReviewCount }),
   ]),
   scan: () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["catalog"] }),

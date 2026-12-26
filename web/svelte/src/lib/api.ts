@@ -345,6 +345,7 @@ export const api = {
   metadataEvidence: (id: number, signal?: AbortSignal) => get<MetadataEvidence[]>(`/api/items/${id}/evidence`, signal),
   metadataSuggestions: (id: number, signal?: AbortSignal) => get<MetadataSuggestion[]>(`/api/items/${id}/suggestions`, signal),
   pendingMetadataSuggestions: (signal?: AbortSignal) => get<PendingMetadataSuggestion[]>('/api/metadata-suggestions/pending', signal),
+  pendingMetadataSuggestionCount: (signal?: AbortSignal) => get<{ count: number }>('/api/metadata-suggestions/pending/count', signal),
   enrich: (id: number, allowTitleLookup = true) => post<{ saved: number; suggestions: MetadataSuggestion[] }>(`/api/items/${id}/enrich`, { allow_title_lookup: allowTitleLookup }),
   extractGrobid: (id: number) => post<{ saved: number; suggestions: MetadataSuggestion[] }>(`/api/items/${id}/extract-grobid`),
   resolveSuggestion: (id: number, apply: boolean) => post<Item | null>(`/api/metadata-suggestions/${id}/${apply ? 'apply' : 'reject'}`),

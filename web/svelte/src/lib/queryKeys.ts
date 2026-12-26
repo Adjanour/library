@@ -16,6 +16,7 @@ export const queryKeys = {
   catalog: (query: Record<string, string | number>) => ["catalog", "search", query] as const,
   catalogContent: (query: string) => ["catalog", "content", query] as const,
   metadataReview: ["metadata", "review"] as const,
+  metadataReviewCount: ["metadata", "review-count"] as const,
   stats: ["catalog", "stats"] as const,
   contentIndexStats: ["catalog", "content-index-stats"] as const,
   diagnostics: ["diagnostics"] as const,

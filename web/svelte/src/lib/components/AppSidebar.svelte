@@ -26,7 +26,7 @@
   // Rail badges + facets (hi-fi sidebar): live counts, hidden when zero/unloaded.
   const dashboardQuery = createQuery(runtimeQueries.dashboard());
   const collectionsQuery = createQuery(runtimeQueries.collections());
-  const reviewQuery = createQuery(runtimeQueries.metadataReview());
+  const reviewQuery = createQuery(runtimeQueries.metadataReviewCount());
   const statsQuery = createQuery(runtimeQueries.stats());
 
   function badgeFor(href: string): string | null {
@@ -34,7 +34,7 @@
     if (href === '/collections') n = $collectionsQuery.data?.length;
     else if (href === '/continue') n = $dashboardQuery.data?.currently_reading.length;
     else if (href === '/queue') n = $dashboardQuery.data?.queue.length;
-    else if (href === '/review') n = $reviewQuery.data?.length;
+    else if (href === '/review') n = $reviewQuery.data?.count;
     return n && n > 0 ? n.toLocaleString() : null;
   }
 
