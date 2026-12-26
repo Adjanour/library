@@ -1,6 +1,6 @@
 <script lang="ts">
-  let { title, isCatalog = false, theme, themeMode = 'system', onToggleTheme, onToggleSidebar, sidebarCollapsed = false, onQuit, onScan, scanning = false, onOpenPalette, modLabel = 'Ctrl' }:
-    { title: string; isCatalog?: boolean; theme: 'dark' | 'light'; themeMode?: 'system' | 'light' | 'dark'; onToggleTheme: () => void; onToggleSidebar?: () => void; sidebarCollapsed?: boolean; onQuit?: () => void; onScan?: () => void; scanning?: boolean; onOpenPalette?: () => void; modLabel?: string } = $props();
+  let { title, isCatalog = false, theme, themeMode = 'system', onToggleTheme, onToggleSidebar, sidebarCollapsed = false, onQuit, onScan, scanning = false, onOpenPalette, modLabel = 'Ctrl', hideSearch = false }:
+    { title: string; isCatalog?: boolean; theme: 'dark' | 'light'; themeMode?: 'system' | 'light' | 'dark'; onToggleTheme: () => void; onToggleSidebar?: () => void; sidebarCollapsed?: boolean; onQuit?: () => void; onScan?: () => void; scanning?: boolean; onOpenPalette?: () => void; modLabel?: string; hideSearch?: boolean } = $props();
   const modText = $derived(modLabel === 'Ctrl' ? 'Ctrl+' : modLabel);
   const nextThemeLabel = $derived(themeMode === 'system' ? (theme === 'dark' ? 'Light' : 'Dark') : themeMode === 'light' ? 'Dark' : 'System');
   const themeModeLabel = $derived(themeMode === 'system' ? 'System' : themeMode === 'light' ? 'Light' : 'Dark');
@@ -23,11 +23,13 @@
     <h1 class="ui-title text-base text-text-primary" class:catalog-title={isCatalog}>{title}</h1>
   </div>
   <div class="flex items-center gap-1.5">
-    {#if onOpenPalette}
-      <button type="button" class="inline-flex h-9 w-auto items-center gap-2 rounded-full border border-border bg-surface-2/70 px-3.5 text-xs text-text-muted shadow-sm transition-colors hover:bg-surface-3 hover:text-text-secondary min-[900px]:w-56" onclick={onOpenPalette} aria-label="Search and commands" aria-keyshortcuts="Meta+K Control+K">
+    {#if hideSearch}
+      <!-- Explore mode: the mode's own topbar search replaces the shell palette search -->
+    {:else if onOpenPalette}
+      <button type="button" class="inline-flex h-9 w-auto items-center gap-2 rounded-full bg-surface-2 px-3.5 text-xs text-text-muted transition-colors hover:bg-surface-3 hover:text-text-secondary min-[900px]:w-56" onclick={onOpenPalette} aria-label="Search and commands" aria-keyshortcuts="Meta+K Control+K">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
-        <span class="hidden flex-1 text-left min-[900px]:inline">Search</span>
-        <kbd class="hidden sm:inline-block">{modText}K</kbd>
+        <span class="hidden flex-1 text-left min-[900px]:inline">Search books…</span>
+        <kbd class="hidden rounded-md border border-border bg-surface-1 px-1.5 py-0.5 text-[11px] text-text-secondary sm:inline-block">{modText}K</kbd>
       </button>
     {:else}
       <a class="inline-flex h-8 items-center border border-border px-3 text-xs text-text-secondary hover:bg-surface-2" href="/library">Search</a>
@@ -79,7 +81,7 @@
   }
   .catalog-title {
     font-family: var(--font-mono);
-    font-size: clamp(1.25rem, 2vw, 1.75rem);
+    font-size: clamp(1rem, 1.4vw, 1.25rem);
     font-weight: 400;
     font-feature-settings: "calt" 0;
     line-height: 1.2;

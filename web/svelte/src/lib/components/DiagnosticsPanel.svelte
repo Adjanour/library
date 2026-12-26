@@ -17,8 +17,48 @@
   let trace = $state<PerformanceTrace[]>([]);
   let recording = $state(isPerformanceRecording());
   async function copyReport() {
-    await navigator.clipboard.writeText(JSON.stringify({ captured_at: new Date().toISOString(), entries: trace }, null, 2));
+    const mem = (performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
+    await navigator.clipboard.writeText(JSON.stringify({
+      captured_at: new Date().toISOString(),
+      paint: { fcp_ms: paintFcp, lcp_ms: paintLcp },
+      long_tasks: { count: longTaskCount, worst_ms: longTaskWorst },
+      interactions_over_40ms: interactionCount,
+      memory: mem ? { used_js_heap_mb: Math.round(mem.usedJSHeapSize / 1048576), total_js_heap_mb: Math.round(mem.totalJSHeapSize / 1048576), limit_mb: Math.round(mem.jsHeapSizeLimit / 1048576) } : null,
+      api_groups: apiGroups,
+      entries: trace,
+    }, null, 2));
   }
+
+  // Aggregates over the retained trace window (120 entries).
+  const paintFcp = $derived(trace.filter((e) => e.name === 'paint · first-contentful-paint').at(-1)?.duration ?? null);
+  const paintLcp = $derived(trace.filter((e) => e.name === 'paint · largest-contentful-paint').at(-1)?.duration ?? null);
+  const longTaskCount = $derived(trace.filter((e) => e.kind === 'long-task' || e.kind === 'long-frame').length);
+  const longTaskWorst = $derived(Math.max(0, ...trace.filter((e) => e.kind === 'long-task' || e.kind === 'long-frame').map((e) => e.duration)));
+  const interactionCount = $derived(trace.filter((e) => e.kind === 'interaction').length);
+  const apiGroups = $derived.by(() => {
+    const groups = new Map<string, { count: number; durations: number[]; server: number[] }>();
+    for (const e of trace) {
+      if (e.kind !== 'request') continue;
+      const g = groups.get(e.name) ?? { count: 0, durations: [], server: [] };
+      g.count += 1;
+      g.durations.push(e.duration);
+      if (e.serverDuration !== undefined) g.server.push(e.serverDuration);
+      groups.set(e.name, g);
+    }
+    const stat = (xs: number[]) => {
+      if (!xs.length) return null;
+      const sorted = [...xs].sort((a, b) => a - b);
+      return {
+        avg: Math.round(xs.reduce((a, b) => a + b, 0) / xs.length),
+        p95: Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]),
+        max: Math.round(sorted[sorted.length - 1]),
+      };
+    };
+    return [...groups.entries()]
+      .map(([name, g]) => ({ name, count: g.count, client: stat(g.durations), server: stat(g.server) }))
+      .sort((a, b) => (b.client?.max ?? 0) - (a.client?.max ?? 0))
+      .slice(0, 12);
+  });
   function toggleRecording() { recording = !recording; setPerformanceRecording(recording); }
 
   const duration = (milliseconds: number) => milliseconds < 1_000
@@ -76,7 +116,26 @@
     </section>
 
     <section class="rounded-xl border border-border bg-surface-1">
-      <div class="flex flex-wrap items-end justify-between gap-3 border-b border-border px-5 py-4"><div><h3 class="font-semibold">Session Performance</h3><p class="mt-1 text-sm text-text-secondary">Sanitized request, navigation, reader, and main-thread timings. Capture is local to this session.</p></div><div class="flex gap-2"><button class={`rounded border border-border px-3 py-1.5 text-xs hover:bg-surface-2 ${recording ? 'bg-error/10 text-error' : 'text-text-secondary'}`} onclick={toggleRecording}>{recording ? 'Stop recording' : 'Record performance'}</button><button class="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" disabled={!trace.length} onclick={copyReport}>Copy report</button><button class="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" onclick={clearPerformanceTrace}>Clear</button></div></div>
+      <div class="border-b border-border px-5 py-4"><h3 class="font-semibold">API Timings</h3><p class="mt-1 text-sm text-text-secondary">Per-endpoint client duration vs server runtime (Server-Timing), slowest first. Client time includes local overhead; server time is time inside the runtime.</p></div>
+      {#if apiGroups.length}
+        <div class="divide-y divide-border">
+          {#each apiGroups as g (g.name)}
+            <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-5 py-3 sm:grid-cols-[minmax(0,1fr)_repeat(4,auto)]">
+              <p class="truncate font-mono text-[13px] text-text-primary">{g.name}</p>
+              <span class="text-xs tabular-nums text-text-secondary">×{g.count}</span>
+              <span class="hidden text-xs tabular-nums text-text-secondary sm:block">avg {g.client ? duration(g.client.avg) : '—'}</span>
+              <span class="hidden text-xs tabular-nums text-text-secondary sm:block">p95 {g.client ? duration(g.client.p95) : '—'}</span>
+              <span class="hidden text-xs font-medium tabular-nums text-text-primary sm:block">max {g.client ? duration(g.client.max) : '—'}{g.server ? ` · server avg ${duration(g.server.avg)}` : ''}</span>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="px-5 py-8 text-sm text-text-muted">No API requests captured yet this session — browse the library, then return here.</p>
+      {/if}
+    </section>
+
+    <section class="rounded-xl border border-border bg-surface-1">
+      <div class="flex flex-wrap items-end justify-between gap-3 border-b border-border px-5 py-4"><div><h3 class="font-semibold">Session Performance</h3><p class="mt-1 text-sm text-text-secondary">Sanitized request, navigation, paint, interaction, reader, and main-thread timings. Capture is local to this session.{#if paintFcp !== null || paintLcp !== null} <span class="tabular-nums">{#if paintFcp !== null}FCP {duration(paintFcp)}{/if}{#if paintLcp !== null} · LCP {duration(paintLcp)}{/if} · {longTaskCount} long tasks (worst {duration(longTaskWorst)}) · {interactionCount} slow interactions.</span>{/if}</p></div><div class="flex gap-2"><button class={`rounded border border-border px-3 py-1.5 text-xs hover:bg-surface-2 ${recording ? 'bg-error/10 text-error' : 'text-text-secondary'}`} onclick={toggleRecording}>{recording ? 'Stop recording' : 'Record performance'}</button><button class="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" disabled={!trace.length} onclick={copyReport}>Copy report</button><button class="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-2" onclick={clearPerformanceTrace}>Clear</button></div></div>
       {#if trace.length}<div class="max-h-80 divide-y divide-border overflow-auto">{#each [...trace].reverse() as entry (entry.id)}<div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-5 py-3"><div class="min-w-0"><p class="truncate text-sm font-medium">{entry.name}</p><p class="text-xs capitalize text-text-muted">{entry.kind}{entry.bytes !== undefined ? ` · ${(entry.bytes / 1024 / 1024).toFixed(2)} MB` : ''}{entry.status !== undefined ? ` · ${entry.status === 0 ? 'failed' : entry.status}` : ''}{entry.serverDuration !== undefined ? ` · runtime ${duration(entry.serverDuration)}` : ''}</p></div><span class="text-sm tabular-nums text-text-secondary">{duration(entry.duration)}</span></div>{/each}</div>{:else}<p class="px-5 py-8 text-sm text-text-muted">No performance events captured in this session yet.</p>{/if}
     </section>
 

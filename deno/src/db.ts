@@ -1967,6 +1967,30 @@ export class DB {
     const weekMinutes = this.conn.prepare(`
       SELECT COALESCE(SUM(duration_seconds), 0) / 60 as m FROM reading_sessions WHERE started_at >= date('now', 'weekday 0', '-7 days')
     `).get() as { m: number };
+    const totalMinutes = (this.conn.prepare(`
+      SELECT COALESCE(SUM(duration_seconds), 0) / 60 as m FROM reading_sessions
+    `).get() as { m: number }).m;
+    // Per-item session minutes (today + all-time) for entry rows.
+    const perItemMinutes = new Map<number, { today: number; total: number }>(
+      (this.conn.prepare(`
+        SELECT item_id,
+          COALESCE(SUM(CASE WHEN date(started_at) = date('now') THEN duration_seconds ELSE 0 END), 0) / 60 as today_m,
+          COALESCE(SUM(duration_seconds), 0) / 60 as total_m
+        FROM reading_sessions GROUP BY item_id
+      `).all() as { item_id: number; today_m: number; total_m: number }[])
+        .map((r) => [r.item_id, { today: r.today_m, total: r.total_m }]),
+    );
+    // Daily buckets for the last 7 days (UTC, matching SQLite date('now')).
+    const dailyRows = this.conn.prepare(`
+      SELECT date(started_at) as day, COALESCE(SUM(duration_seconds), 0) / 60 as m
+      FROM reading_sessions WHERE date(started_at) >= date('now', '-6 days')
+      GROUP BY date(started_at)
+    `).all() as { day: string; m: number }[];
+    const dailyByDay = new Map(dailyRows.map((r) => [r.day, r.m]));
+    const dailyMinutes = Array.from({ length: 7 }, (_, i) => {
+      const day = new Date(Date.now() - (6 - i) * 86_400_000).toISOString().slice(0, 10);
+      return { date: day, minutes: dailyByDay.get(day) ?? 0 };
+    });
 
     const toEntry = (r: (typeof currentlyReading)[number]): ReadingStatusItem => ({
       item: {
@@ -1996,8 +2020,8 @@ export class DB {
         last_read_at: r.last_read_at,
         updated_at: r.updated_at,
       },
-      today_minutes: 0,
-      total_minutes: 0,
+      today_minutes: perItemMinutes.get(r.id)?.today ?? 0,
+      total_minutes: perItemMinutes.get(r.id)?.total ?? 0,
     });
 
     const recent = this.conn.prepare(`
@@ -2013,9 +2037,10 @@ export class DB {
       recent: recent.map(toEntry),
       queue,
       total_read_books: totalReadBooks,
-      total_reading_minutes: 0,
+      total_reading_minutes: totalMinutes,
       today_reading_minutes: todayMinutes.m,
       week_reading_minutes: weekMinutes.m,
+      daily_minutes: dailyMinutes,
     };
   }
 

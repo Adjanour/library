@@ -221,7 +221,7 @@
     </button>
     <div class="mt-2 flex justify-end">
       <button
-        class="rounded px-1.5 py-1 text-xs text-text-muted transition-colors opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 {confirmingFor === entry.id
+        class="ui-danger rounded px-1.5 py-1 text-xs text-text-muted transition-colors opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 {confirmingFor === entry.id
           ? 'text-error'
           : 'hover:text-error'}"
         onclick={(event) => { event.stopPropagation(); if (confirmingFor === entry.id) { confirmingFor = null; void deleteCollection(entry); } else { confirmingFor = entry.id; } }}

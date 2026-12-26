@@ -237,14 +237,24 @@ export interface ReadingQueueItem {
   file_type?: string;
 }
 
+export interface DailyMinutes { date: string; minutes: number; }
+
+export interface ReadingStatusEntry {
+  item: Item;
+  progress: ReadingProgress;
+  today_minutes?: number;
+  total_minutes?: number;
+}
+
 export interface ReadingDashboard {
-  currently_reading: { item: Item; progress: ReadingProgress }[];
-  recent: { item: Item; progress: ReadingProgress }[];
+  currently_reading: ReadingStatusEntry[];
+  recent: ReadingStatusEntry[];
   queue: ReadingQueueItem[];
   total_read_books: number;
   total_reading_minutes: number;
   today_reading_minutes: number;
   week_reading_minutes: number;
+  daily_minutes?: DailyMinutes[];
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {

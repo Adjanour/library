@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Library — three modes, hi-fi v1</title>
+<style>
+  /* Light tokens copied from web/svelte/src/app.css [data-theme=light].
+     Dark is a 1:1 token swap (grey scale inverts) — same layout. */
+  :root{
+    --surface-0:#fbfbfb; --surface-1:#ffffff; --surface-2:#f5f5f5; --surface-3:#eeeeee;
+    --ink:#161616; --on-ink:#fbfbfb;
+    --text:#161616; --text-2:#5c5c5c; --text-3:#6b6b6b;
+    --border:#e0e0e0; --field-border:#888888;
+    --link:#3b5cf6; --link-hover:#2f4bdb;
+    --success:#24643e; --warning:#785115; --error:#a73139;
+    --ease-out:cubic-bezier(0.23,1,0.32,1); --ease-in-out:cubic-bezier(0.77,0,0.175,1); --ease-drawer:cubic-bezier(0.32,0.72,0,1);
+    --shadow-raised:0 1px 2px rgb(0 0 0 / 5%), 0 6px 18px -8px rgb(0 0 0 / 10%);
+    --shadow-float:0 8px 20px -12px rgb(0 0 0 / 8%);
+    --shadow-cover:0 2px 6px rgb(0 0 0 / 10%);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--text);background:var(--surface-2)}
+  header.page{padding:22px 28px 2px}
+  header.page h1{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
+  header.page p{margin:0;color:var(--text-2);max-width:920px}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:var(--surface-3);padding:1px 5px;border-radius:5px}
+  .frame{margin:20px 28px 30px;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface-0);box-shadow:var(--shadow-float)}
+  .frame-note{padding:9px 16px;background:var(--surface-2);border-top:1px solid var(--border);font-size:12.5px;color:var(--text-2)}
+  .frame-note b{color:var(--text)}
+  .row{display:flex}
+  .rail{width:232px;flex:none;background:var(--surface-1);border-right:1px solid var(--border);padding:18px 14px}
+  .center{flex:1;padding:20px 22px;min-width:0}
+  .detail{width:300px;flex:none;background:var(--surface-1);border-left:1px solid var(--border);padding:18px 16px}
+  .appname{font-weight:650;font-size:16px;margin-bottom:12px;letter-spacing:-.01em}
+  .seg{display:inline-flex;border:1px solid var(--border);border-radius:999px;background:var(--surface-2);padding:3px;gap:2px;margin-bottom:16px}
+  .seg span{padding:4px 13px;font-size:13px;border-radius:999px;color:var(--text-2)}
+  .seg span.on{background:var(--ink);color:var(--on-ink);font-weight:600}
+  .navitem{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;color:var(--text-2);font-size:13.5px}
+  .navitem.on{background:var(--surface-3);color:var(--text);font-weight:600}
+  .badge{margin-left:auto;font-size:11px;background:var(--surface-3);border:1px solid var(--border);border-radius:999px;padding:0 7px;font-variant-numeric:tabular-nums}
+  .facethead{font-size:10.5px;font-weight:700;letter-spacing:.07em;color:var(--text-3);margin:18px 0 4px}
+  .facet{display:flex;justify-content:space-between;padding:4px 10px;font-size:13.5px;color:var(--text-2)}
+  .facet b{color:var(--text);font-weight:500}
+  .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  .head h2{font-size:18px;margin:0;letter-spacing:-.015em}
+  .search{display:flex;align-items:center;gap:8px;border:1px solid var(--field-border);border-radius:10px;background:var(--surface-1);color:var(--text-3);padding:9px 12px;box-shadow:inset 0 1px 2px rgb(0 0 0/.05)}
+  .search .scope{margin-left:auto;font-size:12px;border:1px solid var(--border);background:var(--surface-2);border-radius:999px;padding:2px 4px;display:inline-flex}
+  .search .scope span{padding:1px 9px;border-radius:999px}
+  .search .scope span.on{background:var(--surface-1);color:var(--text);font-weight:600;border:1px solid var(--border)}
+  .chips{display:flex;gap:6px;margin:10px 0 14px;flex-wrap:wrap}
+  .chip{border:1px solid var(--border);background:var(--surface-1);border-radius:999px;padding:2px 11px;font-size:12.5px;color:var(--text-2)}
+  .chip.sugg{border-style:dashed;color:var(--text-3)}
+  .itemrow{display:flex;align-items:center;gap:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-1);padding:9px 12px;margin-bottom:8px;box-shadow:0 1px 2px rgb(0 0 0/.04)}
+  .itemrow.sel{outline:2px solid var(--ink);outline-offset:-1px}
+  .cover{position:relative;aspect-ratio:2/3;border-radius:5px;overflow:hidden;background:var(--a,#8a94a6);color:#fff;box-shadow:var(--shadow-cover);display:flex;flex-direction:column;justify-content:space-between;padding:9px}
+  .cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .cover .ft{font-size:12px;font-weight:600;line-height:1.3}
+  .cover .fa{font-size:10.5px;opacity:.85}
+  .thumb{width:42px;height:56px;flex:none}
+  .thumb .ft{font-size:9px}.thumb .fa{display:none}
+  .grow{flex:1;min-width:0}
+  .t{font-weight:600;letter-spacing:-.005em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .s{color:var(--text-2);font-size:12.5px}
+  .pill{border:1px solid var(--border);border-radius:999px;padding:1px 10px;font-size:12px;background:var(--surface-1);color:var(--text-2);flex:none}
+  .bar{height:6px;border-radius:99px;background:var(--surface-3);overflow:hidden;flex:none}
+  .bar i{display:block;height:100%;background:var(--ink);border-radius:99px}
+  .pct{width:40px;text-align:right;flex:none;font-variant-numeric:tabular-nums;color:var(--text-2)}
+  .btn{display:flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--border);border-radius:9px;background:var(--surface-1);padding:7px 12px;margin-bottom:8px;font-weight:600;font-size:13px;white-space:nowrap;color:var(--text)}
+  .btn.primary{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
+  .btnrow{display:flex;gap:8px}.btnrow .btn{flex:1}
+  .tabs{display:flex;gap:4px;margin-bottom:14px}
+  .tabs span{border:1px solid var(--border);background:var(--surface-1);border-radius:999px;padding:4px 13px;font-size:13px;color:var(--text-2)}
+  .tabs span.on{background:var(--ink);color:var(--on-ink);font-weight:600;border-color:var(--ink)}
+  table{width:100%;border-collapse:separate;border-spacing:0 7px;font-size:13.5px}
+  th{font-size:10.5px;letter-spacing:.06em;text-align:left;color:var(--text-3);padding:0 10px;font-weight:700}
+  td{background:var(--surface-1);border-top:1px solid var(--border);border-bottom:1px solid var(--border);padding:10px;vertical-align:middle}
+  td:first-child{border-left:1px solid var(--border);border-radius:9px 0 0 9px}
+  td:last-child{border-right:1px solid var(--border);border-radius:0 9px 9px 0}
+  tr.sel td{outline:1.5px solid var(--ink)}
+  tr.sel td:first-child{border-left:1.5px solid var(--ink)}
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:10.5px;font-weight:700;letter-spacing:.06em;color:var(--text-3);margin-bottom:4px}
+  .field .in{border:1px solid var(--field-border);border-radius:9px;background:var(--surface-1);padding:8px 11px}
+  .field .in.locked{background:var(--surface-2);color:var(--text-2)}
+  .hero{display:flex;gap:18px;border:1px solid var(--border);border-radius:14px;background:var(--surface-1);padding:18px;margin-bottom:18px;box-shadow:var(--shadow-raised)}
+  .hero .cover{width:104px;flex:none}
+  .kicker{font-size:10.5px;font-weight:700;letter-spacing:.08em;color:var(--link)}
+  .hero h3{margin:3px 0 2px;font-size:19px;letter-spacing:-.015em}
+  .shelfhead{display:flex;justify-content:space-between;align-items:baseline;margin:18px 0 10px}
+  .shelfhead b{font-size:15.5px;letter-spacing:-.01em}
+  .shelf{display:flex;gap:16px}
+  .shelf .cover{width:132px;flex:none}
+  .topbar{display:flex;align-items:center;gap:12px;padding:12px 18px;background:var(--surface-1);border-bottom:1px solid var(--border)}
+  .topbar .search{flex:1}
+  .stat{display:inline-flex;gap:6px;align-items:baseline;border:1px solid var(--border);border-radius:999px;background:var(--surface-1);padding:6px 14px;font-size:12.5px;color:var(--text-2);flex:none}
+  .stat b{color:var(--text);font-variant-numeric:tabular-nums}
+  .hl{border:1px solid var(--border);border-radius:10px;background:var(--surface-0);padding:10px 12px;margin-bottom:8px}
+  .hl .q{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .grip{width:14px;flex:none;background:var(--surface-2);border-left:1px solid var(--border);display:grid;place-items:center;cursor:ew-resize}
+  .covergrid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+  .statcard{border:1px solid var(--border);border-radius:12px;background:var(--surface-1);padding:16px}
+  .statcard .num{font-size:24px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:4px 0 2px}
+  .panel{border:1px solid var(--border);border-radius:12px;background:var(--surface-1);padding:18px}
+  .stamp{display:inline-block;border:1.5px solid var(--text-3);color:var(--text-2);border-radius:4px;padding:0 6px;font-size:9.5px;font-weight:700;letter-spacing:.06em;transform:rotate(-2deg);flex:none}
+  .note{font-size:12.5px;color:var(--text-2)}
+  /* ---- Motion layer (Emil Kowalski rules, emil-design-eng skill) ---- */
+  .btn{transition:transform 160ms var(--ease-out),background-color 160ms ease,border-color 160ms ease}
+  .btn:active{transform:scale(.97)}
+  .itemrow,.panel,.statcard{transition:transform 180ms var(--ease-out),box-shadow 180ms ease,border-color 180ms ease}
+  .clickable{cursor:pointer}
+  .clickable:active{transform:scale(.98)}
+  .del{color:var(--error);font-weight:600;border-radius:7px;padding:3px 9px;transition:background-color 160ms ease,transform 160ms var(--ease-out)}
+  .del:hover{background:#fdeeee}
+  .del:active{transform:scale(.97)}
+  .pill.paper{background:#eef2ff;color:#2f4bdb;border-color:#c7d2fb}
+  .pill.thesis{background:#f3efff;color:#6b3df0;border-color:#ddd0ff}
+  .pill.finished{background:#edf7f0;color:var(--success);border-color:#bfe3cd}
+  .pill.queued{background:#fdf6e9;color:var(--warning);border-color:#ecd9ac}
+  a:focus-visible,button:focus-visible,.btn:focus-visible,.clickable:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+  .swapbox{transition:opacity 110ms ease,filter 110ms ease,transform 110ms ease}
+  .swapbox.out{opacity:.35;filter:blur(2px);transform:scale(.995)}
+  .cover{transition:transform 200ms var(--ease-out),box-shadow 200ms ease}
+  @media (hover:hover) and (pointer:fine){
+    .cover:hover{transform:translateY(-3px);box-shadow:0 10px 22px -10px rgb(0 0 0/.28)}
+    .itemrow:hover,.panel:hover{border-color:#c9c9c9}
+  }
+  .frame{opacity:0;transform:translateY(10px);transition:opacity 260ms var(--ease-out),transform 260ms var(--ease-out)}
+  .frame.in{opacity:1;transform:none}
+  .bar i{transform-origin:left;transform:scaleX(0);transition:transform 600ms var(--ease-out)}
+  .in .bar i,.bar.go i{transform:scaleX(1)}
+  /* panel slide: transitions (interruptible), enter 250ms / exit 200ms asymmetric */
+  .mpanel{transition:transform 250ms var(--ease-out),opacity 250ms var(--ease-out)}
+  .mpanel.closed{transform:translateX(24px);opacity:0;pointer-events:none;transition-duration:200ms}
+  .pop{transform-origin:var(--po-origin,top left);opacity:0;transform:scale(.95) translateY(-4px);transition:opacity 180ms var(--ease-out),transform 180ms var(--ease-out);pointer-events:none}
+  .pop.open{opacity:1;transform:none;pointer-events:auto}
+  .pop.easein{transition-timing-function:ease-in}
+  .sheet{transition:transform 300ms var(--ease-drawer);will-change:transform}
+  .sheet.dragging{transition:none}
+  .kbdrow{transition:none}
+  .kbdrow.sel{outline:2px solid var(--ink)}
+  .labbtn{display:inline-flex}
+  @media (prefers-reduced-motion: reduce){
+    .frame{opacity:1!important;transform:none!important;transition:opacity 120ms ease}
+    .btn,.itemrow,.panel,.cover,.mpanel,.pop,.sheet,.bar i{transition:opacity 120ms ease!important}
+    .btn:active,.clickable:active,.del:active,.cover:hover{transform:none}
+    .bar i{transform:scaleX(1)}
+  }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>Library — three modes · hi-fi v1</h1>
+  <p>Locked lo-fi (v6) rendered with the app’s real light tokens from <code>web/svelte/src/app.css</code> and <b>real data from your live library</b> (snapshot 2026-12-26: items, progress, collections, cover thumbnails from <code>/api/thumbnail/{id}</code>). Items without a thumbnail show the generated-face fallback (accent + title/author) — that state is designed, not a placeholder. Dark theme is a 1:1 token swap.</p>
+</header>
+
+<!-- ============ FIND ============ -->
+<section class="frame" id="find">
+  <div class="row">
+    <aside class="rail">
+      <div class="appname">Library</div>
+      <div class="seg"><span class="on">Find</span><span>Research</span><span>Explore</span></div>
+      <div class="navitem on">Library</div>
+      <div class="navitem">Collections<span class="badge">9</span></div>
+      <div class="navitem">Continue<span class="badge">102</span></div>
+      <div class="navitem">Reading queue<span class="badge">11</span></div>
+      <div class="navitem">Review<span class="badge">·</span></div>
+      <div class="navitem">Recent</div>
+      <div class="navitem">Settings</div>
+      <div class="facethead">TYPE</div>
+      <div class="facet"><span>Books</span><b>4,320</b></div>
+      <div class="facet"><span>Papers</span><b>278</b></div>
+      <div class="facethead">CATEGORY</div>
+      <div class="facet"><span>Machine Learning</span><b>250</b></div>
+      <div class="facet"><span>Research</span><b>208</b></div>
+      <div class="facet"><span>Systems</span><b>155</b></div>
+      <div class="facet"><span>Web Dev</span><b>149</b></div>
+      <div class="facet"><span>Python</span><b>121</b></div>
+    </aside>
+    <main class="center">
+      <div class="head"><h2>Find a book</h2>
+        <div class="seg" style="margin:0"><span class="on">Rows</span><span>Covers</span></div>
+      </div>
+      <div class="search"><span>Search title, author, DOI, tag…</span><span class="scope"><span class="on">Library</span><span>Inside books</span></span></div>
+      <div class="chips"><span class="chip">category: machine-learning ✕</span><span class="chip sugg">systems · 155 +</span><span class="chip sugg">python · 121 +</span></div>
+      <div class="itemrow sel clickable"><div class="cover thumb" style="--a:#7a5c3e"><span class="ft">The Essential Turing</span><img src="assets/6050.jpg" alt="" onerror="this.remove()"></div><div class="grow"><div class="t">The Essential Turing: Seminal Writings in Computing…</div><div class="s">Turing &amp; Copeland · 2006 · machine-learning</div></div><span class="pill">Book</span><span class="bar" style="width:76px"><i style="width:56%"></i></span><span class="pct">56%</span></div>
+      <div class="itemrow clickable"><div class="cover thumb" style="--a:#41506b"><span class="ft">The Intelligence Trap</span><span class="fa">David Robson</span></div><div class="grow"><div class="t">The Intelligence Trap</div><div class="s">David Robson · 2019</div></div><span class="pill">Book</span><span class="bar" style="width:76px"><i style="width:2%"></i></span><span class="pct">1%</span></div>
+      <div class="itemrow clickable"><div class="cover thumb" style="--a:#6b4a5a"><span class="ft">The Turing Guide</span><img src="assets/6051.jpg" alt="" onerror="this.remove()"></div><div class="grow"><div class="t">The Turing Guide</div><div class="s">Copeland et al. · 2017</div></div><span class="pill">Book</span><span class="bar" style="width:76px"><i style="width:2%"></i></span><span class="pct">1%</span></div>
+      <div class="itemrow clickable"><div class="cover thumb" style="--a:#3f5a4c"><span class="ft">Systems Programming with Zig</span><img src="assets/3426.jpg" alt="" onerror="this.remove()"></div><div class="grow"><div class="t">Systems Programming with Zig</div><div class="s">Mihalis Tsoukalos · 2026 · systems-programming</div></div><span class="pill">Book</span><span class="bar" style="width:76px"><i style="width:7%"></i></span><span class="pct">7%</span></div>
+      <div class="itemrow clickable"><div class="cover thumb" style="--a:#8a6d3b"><span class="ft">What Do You Care What Other People Think?</span><img src="assets/6022.jpg" alt="" onerror="this.remove()"></div><div class="grow"><div class="t">“What Do You Care What Other People Think?”</div><div class="s">Richard P. Feynman · 1988</div></div><span class="pill">eBook</span><span class="bar" style="width:76px"><i style="width:0%"></i></span><span class="pct">0%</span></div>
+    </main>
+    <aside class="detail">
+      <div class="cover" style="--a:#7a5c3e;width:150px"><span class="ft">The Essential Turing</span><span class="fa">Turing &amp; Copeland</span><img src="assets/6050.jpg" alt="" onerror="this.remove()"></div>
+      <div class="t" style="white-space:normal;margin-top:14px;font-size:15.5px">The Essential Turing: Seminal Writings in Computing, Logic, Philosophy, Artificial Intelligence, and Artificial Life…</div>
+      <div class="s" style="margin-top:2px">Turing, Alan Mathison.; Copeland, B. Jack · 2006</div>
+      <div class="chips" style="margin:10px 0"><span class="chip">machine-learning</span><span class="pill">Book</span></div>
+      <div class="bar" style="width:100%"><i style="width:56%"></i></div>
+      <p class="s" style="margin:6px 0 14px">56% read · p. 16 of 623</p>
+      <div class="btn primary"><svg width="12" height="12" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Continue reading</div>
+      <div class="btn">Add to queue</div>
+      <div class="btn">Mark finished</div>
+    </aside>
+  </div>
+  <div class="frame-note"><b>Find (A–F, E, Q) hi-fi:</b> real items + covers, live facet counts. Flush-left detail column, slim buttons, icons sparingly.</div>
+</section>
+
+<!-- ============ RESEARCH ============ -->
+<section class="frame" id="research">
+  <div class="row">
+    <aside class="rail">
+      <div class="appname">Library</div>
+      <div class="seg"><span>Find</span><span class="on">Research</span><span>Explore</span></div>
+      <div class="navitem">Library</div><div class="navitem">Collections<span class="badge">9</span></div>
+      <div class="navitem">Continue<span class="badge">102</span></div><div class="navitem">Reading queue<span class="badge">11</span></div>
+      <div class="navitem on">Review</div><div class="navitem">Recent</div><div class="navitem">Settings</div>
+      <div class="facethead">TYPE</div>
+      <div class="facet"><span>Books</span><b>4,320</b></div><div class="facet"><span>Papers</span><b>278</b></div>
+    </aside>
+    <main class="center">
+      <div class="head"><h2>Research</h2><span class="s">4,598 items · same query as Find</span></div>
+      <table>
+        <tr><th>TITLE / CREATOR · YEAR</th><th>TYPE</th><th>PROGRESS</th></tr>
+        <tr><td>The Essential Turing<div class="s">Turing &amp; Copeland · 2006 · machine-learning</div></td><td><span class="pill">Book</span></td><td>56%</td></tr>
+        <tr class="sel"><td>A Log-Structured Hash Table for Fast Key/Value Data<div class="s">Paper · systems</div></td><td><span class="pill paper">Paper</span></td><td>—</td></tr>
+        <tr><td>Dynamo: Amazon’s Highly Available Key-value Store<div class="s">Paper · systems</div></td><td><span class="pill paper">Paper</span></td><td>—</td></tr>
+        <tr><td>Systems Programming with Zig<div class="s">Mihalis Tsoukalos · 2026 · systems-programming</div></td><td><span class="pill">Book</span></td><td>7%</td></tr>
+        <tr><td>The Turing Guide<div class="s">Copeland et al. · 2017</div></td><td><span class="pill">Book</span></td><td>1%</td></tr>
+      </table>
+    </main>
+    <aside class="detail">
+      <div class="tabs"><span class="on">Details</span><span>Annotations</span></div>
+      <div class="field"><label>TITLE</label><div class="in">A Log-Structured Hash Table for Fast Key/Value Data</div></div>
+      <div class="field"><label>CREATOR</label><div class="in">—</div></div>
+      <div class="field"><label>TYPE / CATEGORY</label><div class="in">Paper · systems</div></div>
+      <div class="field"><label>NOTE</label><div class="in locked">Metadata gaps live on the dedicated review screen (later).</div></div>
+      <div class="btn primary">Save changes</div>
+      <div class="btnrow"><div class="btn"><svg width="12" height="12" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Resume</div><div class="btn">Finish</div></div>
+    </aside>
+  </div>
+  <div class="frame-note"><b>Research (G, H, N):</b> dense sub-line table, Details tab with one primary action. Annotations tab reuses Explore’s M presentation.</div>
+</section>
+
+<!-- ============ EXPLORE + DETAIL ============ -->
+<section class="frame" id="explore">
+  <div class="topbar">
+    <div class="seg" style="margin:0"><span>Find</span><span>Research</span><span class="on">Explore</span></div>
+    <div class="search"><span>Search in 4,598 books…</span></div>
+    <span class="stat"><b>0m</b> today · <b>50m</b> this week · <b>102</b> in progress</span>
+  </div>
+  <div class="row">
+    <div class="center">
+      <div class="hero">
+        <div class="cover" style="--a:#7a5c3e"><span class="ft">The Essential Turing</span><span class="fa">Turing &amp; Copeland</span><img src="assets/6050.jpg" alt="" onerror="this.remove()"></div>
+        <div class="grow">
+          <div class="kicker">CONTINUE READING</div><h3>The Essential Turing</h3>
+          <div class="s">Turing, Alan Mathison.; Copeland, B. Jack · 2006</div>
+          <div class="bar" style="width:340px;margin:12px 0 8px"><i style="width:56%"></i></div>
+          <span class="s">56% · p. 16 of 623</span>
+          <div style="margin-top:12px;display:flex;gap:8px"><span class="btn" style="margin:0">Highlights</span><span class="btn primary" style="margin:0"><svg width="12" height="12" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Resume</span></div>
+        </div>
+      </div>
+      <div class="shelfhead"><b>Continue</b><span class="s" style="color:var(--link);font-weight:600">See all →</span></div>
+      <div class="shelf">
+        <div class="cover" style="--a:#41506b"><span class="ft">The Intelligence Trap</span><span class="fa">David Robson</span></div>
+        <div class="cover" style="--a:#6b4a5a"><span class="ft">The Turing Guide</span><span class="fa">Copeland et al.</span><img src="assets/6051.jpg" alt="" onerror="this.remove()"></div>
+        <div class="cover" style="--a:#54606e"><span class="ft">The Man from the Future</span><span class="fa">Bhattacharya</span><img src="assets/6053.jpg" alt="" onerror="this.remove()"></div>
+        <div class="cover" style="--a:#3f5a4c"><span class="ft">Systems Programming with Zig</span><span class="fa">Tsoukalos</span><img src="assets/3426.jpg" alt="" onerror="this.remove()"></div>
+        <div class="cover" style="--a:#7c5a2e"><span class="ft">Feynman Lectures on Computation</span><span class="fa">Feynman</span><img src="assets/6020.jpg" alt="" onerror="this.remove()"></div>
+      </div>
+      <div class="shelfhead"><b>Up next</b><span class="s" style="color:var(--link);font-weight:600">See all →</span></div>
+      <div class="shelf">
+        <div class="cover" style="--a:#4a5a6a"><span class="ft">A Log-Structured Hash Table for Fast Key/Value Data</span></div>
+        <div class="cover" style="--a:#5a4a6a"><span class="ft">The Art of Doing Science and Engineering</span><span class="fa">Hamming</span></div>
+        <div class="cover" style="--a:#6a4a3a"><span class="ft">Dynamo: Amazon’s Highly Available Key-value Store</span></div>
+        <div class="cover" style="--a:#3a5a5a"><span class="ft">A Critique of ANSI SQL Isolation Levels</span></div>
+      </div>
+    </div>
+    <div class="grip" title="Drag to resize"><svg width="6" height="22" viewBox="0 0 6 22" fill="#888"><circle cx="1.5" cy="4" r="1.2"/><circle cx="4.5" cy="4" r="1.2"/><circle cx="1.5" cy="11" r="1.2"/><circle cx="4.5" cy="11" r="1.2"/><circle cx="1.5" cy="18" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></div>
+    <aside class="detail" style="border-left:none">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div class="cover" style="--a:#7a5c3e;width:132px"><span class="ft">The Essential Turing</span><span class="fa">Turing &amp; Copeland</span><img src="assets/6050.jpg" alt="" onerror="this.remove()"></div>
+        <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>
+      </div>
+      <div style="font-weight:650;font-size:15.5px;margin-top:14px;line-height:1.35">The Essential Turing</div>
+      <div class="s">Turing &amp; Copeland · 2006 · Book</div>
+      <div class="bar" style="width:100%;margin:12px 0 5px"><i style="width:56%"></i></div>
+      <div class="s">56% read · p. 16 of 623</div>
+      <div class="btn primary" style="margin-top:14px"><svg width="12" height="12" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Resume</div>
+      <div class="facethead" style="margin-top:18px">HIGHLIGHTS</div>
+      <div class="hl"><div style="display:flex;gap:8px;align-items:flex-start"><div class="q grow">“The universal machine…”</div><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="flex:none;margin-top:2px"><rect x="5" y="5" width="8" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-5A1.5 1.5 0 0 0 3 3.5v5A1.5 1.5 0 0 0 4.5 10H5"/></svg></div><div class="s" style="margin-top:4px">p. 16</div></div>
+    </aside>
+  </div>
+  <div class="frame-note"><b>Explore (I, J, K, L/M):</b> rail-less topbar with real stats (0m today · 50m week · 102 in progress), continue hero, flowing shelves, resizable detail panel.</div>
+</section>
+
+<!-- ============ DASHBOARD KEPT ============ -->
+<section class="frame" id="dashboard">
+  <div class="center">
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+      <div><div class="facethead" style="margin-top:0">YOUR WORKSPACE</div><div style="font-size:23px;font-weight:650;letter-spacing:-.02em">Library Dashboard</div><div class="s">Pick up where you left off, or keep your catalog in shape.</div></div>
+      <div style="display:flex;gap:8px"><span class="btn primary" style="margin:0">Browse library</span><span class="btn" style="margin:0">Review metadata</span></div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px">
+      <div class="statcard clickable"><span class="s">Catalog</span><div class="num">4,598</div><span class="s">4,598 documents and books</span></div>
+      <div class="statcard clickable"><span class="s">In progress</span><div class="num">102</div><span class="s">0 minutes today</span></div>
+      <div class="statcard clickable"><span class="s">Up next</span><div class="num">11</div><span class="s">50 minutes this week</span></div>
+      <div class="statcard clickable"><span class="s">Content index</span><span class="s" style="float:right">102%</span><div class="bar" style="width:100%;margin:16px 0 8px"><i style="width:100%"></i></div><span class="s">100 need attention</span></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1.3fr .7fr;gap:12px">
+      <div class="panel"><div style="display:flex;justify-content:space-between"><div><b>Continue reading</b><div class="s">Your active documents</div></div><span class="s" style="color:var(--link);font-weight:600">View all</span></div>
+        <div class="itemrow clickable" style="margin-top:12px"><span class="stamp">READING</span><div class="grow"><div class="t">The Essential Turing…</div><div class="s">Turing, Alan Mathison.; Copeland, B. Jack</div><div class="bar" style="margin-top:8px"><i style="width:56%"></i></div></div><span class="pct">56%</span></div>
+        <div class="itemrow clickable"><span class="stamp">READING</span><div class="grow"><div class="t">The Intelligence Trap</div><div class="s">David Robson</div><div class="bar" style="margin-top:8px"><i style="width:2%"></i></div></div><span class="pct">1%</span></div>
+        <div class="itemrow clickable" style="margin-bottom:0"><span class="stamp">READING</span><div class="grow"><div class="t">The Turing Guide</div><div class="s">Copeland, Bowen, Sprevak, Wilson</div><div class="bar" style="margin-top:8px"><i style="width:2%"></i></div></div><span class="pct">1%</span></div>
+      </div>
+      <div class="panel"><div style="display:flex;justify-content:space-between"><div><b>Queue</b><div class="s">What is next</div></div><span class="s" style="color:var(--link);font-weight:600">Manage</span></div>
+        <ol style="margin:12px 0 0;padding-left:22px;line-height:1.9;color:var(--text-2)">
+          <li><span style="color:var(--text)">A Log-Structured Hash Table for Fast Key/Value Data</span></li>
+          <li><span style="color:var(--text)">The Art of Doing Science and Engineering</span></li>
+          <li><span style="color:var(--text)">Dynamo: Amazon’s Highly Available Key-value Store</span></li>
+          <li><span style="color:var(--text)">A Critique of ANSI SQL Isolation Levels</span></li>
+          <li><span style="color:var(--text)">Amazon Aurora: Design Considerations…</span></li>
+        </ol>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:12px"><div style="display:flex;justify-content:space-between"><div><b>Recently added</b><div class="s">Latest additions to your catalog</div></div><span class="s" style="color:var(--link);font-weight:600">View all</span></div>
+    </div>
+  </div>
+  <div class="frame-note"><b>Dashboard (R, kept):</b> today’s home screen, unchanged behaviour and data (stats 4,598 · in progress 102 · queue 11).</div>
+</section>
+
+<!-- ============ CONTINUE KEPT ============ -->
+<section class="frame" id="continue">
+  <div class="center">
+    <div class="head"><h2>Continue Reading</h2><span class="s">All active documents · most recent first</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+      <div class="panel clickable" style="display:flex;gap:16px"><div class="cover" style="--a:#7a5c3e;width:76px;flex:none"><span class="ft">The Essential Turing</span><img src="assets/6050.jpg" alt="" onerror="this.remove()"></div><div class="grow" style="display:flex;flex-direction:column"><span class="kicker">CONTINUE</span><div style="font-weight:620;margin-top:4px;line-height:1.35">The Essential Turing: Seminal Writings in Computing…</div><div class="s" style="margin-top:4px">56% · Turing, Copeland</div><div class="bar" style="width:100%;margin-top:auto"><i style="width:56%"></i></div></div></div>
+      <div class="panel clickable" style="display:flex;gap:16px"><div class="cover" style="--a:#41506b;width:76px;flex:none"><span class="ft">The Intelligence Trap</span><span class="fa">Robson</span></div><div class="grow" style="display:flex;flex-direction:column"><span class="kicker">CONTINUE</span><div style="font-weight:620;margin-top:4px">The Intelligence Trap</div><div class="s" style="margin-top:4px">1% · David Robson</div><div class="bar" style="width:100%;margin-top:auto"><i style="width:2%"></i></div></div></div>
+      <div class="panel clickable" style="display:flex;gap:16px"><div class="cover" style="--a:#3f5a4c;width:76px;flex:none"><span class="ft">Systems Programming with Zig</span><img src="assets/3426.jpg" alt="" onerror="this.remove()"></div><div class="grow" style="display:flex;flex-direction:column"><span class="kicker">CONTINUE</span><div style="font-weight:620;margin-top:4px">Systems Programming with Zig</div><div class="s" style="margin-top:4px">7% · Mihalis Tsoukalos</div><div class="bar" style="width:100%;margin-top:auto"><i style="width:7%"></i></div></div></div>
+      <div class="panel clickable" style="display:flex;gap:16px"><div class="cover" style="--a:#8a6d3b;width:76px;flex:none"><span class="ft">Feynman Lectures on Computation</span><img src="assets/6020.jpg" alt="" onerror="this.remove()"></div><div class="grow" style="display:flex;flex-direction:column"><span class="kicker">CONTINUE</span><div style="font-weight:620;margin-top:4px">Feynman Lectures on Computation: Anniversary Edition</div><div class="s" style="margin-top:4px">28% · Richard P. Feynman</div><div class="bar" style="width:100%;margin-top:auto"><i style="width:28%"></i></div></div></div>
+    </div>
+  </div>
+  <div class="frame-note"><b>Continue (S, kept):</b> full in-progress grid with real covers/progress. Fallback face on The Intelligence Trap (no thumbnail returned).</div>
+</section>
+
+<!-- ============ COLLECTIONS KEPT ============ -->
+<section class="frame" id="collections">
+  <div class="center">
+    <h2 style="font-size:20px;margin:0 0 4px;letter-spacing:-.015em">Collections</h2>
+    <div class="panel" style="margin-bottom:14px"><div class="facethead" style="margin-top:0">NEW COLLECTION</div>
+      <div style="display:flex;gap:8px"><input value="" placeholder="e.g. Operating systems deep dive" style="flex:1;border:1px solid var(--field-border);border-radius:9px;padding:8px 11px;font:inherit;background:var(--surface-1)"><input placeholder="What is this sequence for? (optional)" style="flex:1.5;border:1px solid var(--field-border);border-radius:9px;padding:8px 11px;font:inherit;background:var(--surface-1)"><span class="btn" style="margin:0">Create collection</span></div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">
+      <div class="panel clickable"><b>Algorithms: The Long Way</b><div class="s" style="margin:3px 0 10px">Intuition first, rigour below, Knuth at the summit.</div><div class="shelf"><div class="cover" style="--a:#5a6a7a;width:52px"></div><div class="cover" style="--a:#7a5a3e;width:52px"></div><div class="cover" style="--a:#4a5a4a;width:52px"></div></div><div class="s" style="margin-top:10px">7 books · ordered sequence</div><div style="text-align:right"><span class="del" style="font-size:12.5px">Delete</span></div></div>
+      <div class="panel clickable"><b>Compilers: Build the Machine That Builds</b><div class="s" style="margin:3px 0 10px">Interpreters from scratch, the dragon book, and down to LLVM.</div><div class="shelf"><div class="cover" style="--a:#6b4a5a;width:52px"><img src="assets/6051.jpg" alt="" onerror="this.remove()"></div><div class="cover" style="--a:#3f5a4c;width:52px"><img src="assets/3426.jpg" alt="" onerror="this.remove()"></div></div><div class="s" style="margin-top:10px">5 books · ordered sequence</div><div style="text-align:right"><span class="del" style="font-size:12.5px">Delete</span></div></div>
+      <div class="panel clickable"><b>Finish the Almost-Finished</b><div class="s" style="margin:3px 0 10px">Books already open, nearest the finish line first. No new acquisitions until these close.</div><div class="shelf"><div class="cover" style="--a:#7a5c3e;width:52px"><img src="assets/6050.jpg" alt="" onerror="this.remove()"></div><div class="cover" style="--a:#8a6d3b;width:52px"><img src="assets/6020.jpg" alt="" onerror="this.remove()"></div><div class="cover" style="--a:#54606e;width:52px"><img src="assets/6053.jpg" alt="" onerror="this.remove()"></div></div><div class="s" style="margin-top:10px">10 books · ordered sequence</div><div style="text-align:right"><span class="del" style="font-size:12.5px">Delete</span></div></div>
+    </div>
+  </div>
+  <div class="frame-note"><b>Collections (O, kept):</b> current screen verbatim in content — create form, descriptions, cover stacks, ordered sequences, Delete.</div>
+</section>
+
+<!-- ============ MOTION LAB ============ -->
+<section class="frame" id="motion">
+  <div class="center">
+    <div class="facethead" style="margin-top:0">MOTION LAB — LIVE PROTOTYPES (EMIL KOWALSKI RULES)</div>
+    <h2 style="font-size:19px;margin:0 0 4px">Interactions &amp; transitions</h2>
+    <p class="note" style="max-width:760px;margin:0 0 18px">Gate first: nothing here animates keyboard actions or high-frequency navigation. Everything is transform/opacity, under 300ms except progress mount (600ms, once), interruptible transitions (no keyframes on toggles), hover gated to fine pointers, and all movement removed under <code>prefers-reduced-motion</code>.</p>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+      <div class="panel"><b>1 · Press feedback</b><div class="s" style="margin:4px 0 12px">Hold each: none / scale(.97) 160ms ease-out (Emil) / scale(.85) overdone. Cards use .98–.99.</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <span class="btn" style="margin:0;transition:none">No press</span>
+          <span class="btn primary" style="margin:0" id="press-good">Save changes</span>
+          <span class="btn" style="margin:0;transition:transform 160ms var(--ease-out)" id="press-hard">Save changes</span>
+        </div><div class="s" style="margin-top:10px">Try: <code>scale(.97)</code> on <code>:active</code> — feedback lands on pointerdown, click fires on release.</div>
+      </div>
+
+      <div class="panel" style="position:relative"><b>2 · Easing + origin-aware popover</b><div class="s" style="margin:4px 0 12px">Same 200ms, different curve. Popover scales from its trigger (top-left), never scale(0), never ease-in in production.</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span class="btn primary" style="margin:0" id="pop-btn">Filters</span>
+          <span class="chip sugg" data-curve="out" id="curve-out" style="cursor:pointer">--ease-out ✓</span>
+          <span class="chip sugg" data-curve="in" id="curve-in" style="cursor:pointer">ease-in (bad)</span>
+        </div>
+        <div class="pop" id="pop" style="position:absolute;left:18px;top:118px;width:230px;border:1px solid var(--border);border-radius:12px;background:var(--surface-1);box-shadow:var(--shadow-float);padding:14px;z-index:5">
+          <div class="facethead" style="margin-top:0">FILTERS</div><div class="s">Type · Category · Purpose · Tags<br>180ms · scale(.95)→1 · origin top-left</div>
+        </div>
+        <div class="s" style="margin-top:52px">Toggle the curve chip, then spam-click Filters — transitions retarget mid-flight, no restart.</div>
+      </div>
+
+      <div class="panel"><b>3 · Panel slide + resize (interruptible)</b><div class="s" style="margin:4px 0 12px">Enter 250ms ease-out, exit 200ms. Drag the grip to resize 260–440px; drag is direct (no spring), release snaps with transition.</div>
+        <div style="display:flex;gap:10px;margin-bottom:12px"><span class="btn primary" style="margin:0" id="panel-toggle">Toggle panel</span><span class="s" id="panel-w">300px</span></div>
+        <div style="display:flex;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface-0)">
+          <div style="flex:1;padding:12px" class="s">Shelves behind…<div class="cover" style="--a:#7a5c3e;width:74px;margin-top:8px"><span class="ft">The Essential Turing</span><img src="assets/6050.jpg" alt="" onerror="this.remove()"></div></div>
+          <div class="grip" id="panel-grip" title="Drag to resize"><svg width="6" height="22" viewBox="0 0 6 22" fill="#888"><circle cx="1.5" cy="4" r="1.2"/><circle cx="4.5" cy="4" r="1.2"/><circle cx="1.5" cy="11" r="1.2"/><circle cx="4.5" cy="11" r="1.2"/><circle cx="1.5" cy="18" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></div>
+          <div class="mpanel" id="panel-demo" style="width:300px;flex:none;background:var(--surface-1);border-left:1px solid var(--border);padding:14px">
+            <div class="cover" style="--a:#7a5c3e;width:96px"><span class="ft">The Essential Turing</span><img src="assets/6050.jpg" alt="" onerror="this.remove()"></div>
+            <div class="s" style="margin-top:10px">Detail panel — spam the toggle: exit reverses from current position, never restarts.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel"><b>4 · Bottom sheet drag-to-dismiss</b><div class="s" style="margin:4px 0 12px">Drag down: follows finger 1:1, rubber-band at top, flick (velocity) dismisses — spring settle approximated with drawer curve here; production = spring with velocity hand-off.</div>
+        <div style="border:1px solid var(--border);border-radius:14px;background:var(--surface-2);height:190px;position:relative;overflow:hidden">
+          <div class="sheet" id="sheet-demo" style="position:absolute;left:14px;right:14px;bottom:0;background:var(--surface-1);border:1px solid var(--border);border-bottom:none;border-radius:14px 14px 0 0;padding:10px 14px 16px;box-shadow:var(--shadow-float)">
+            <div style="width:38px;height:4px;border-radius:99px;background:#bbb;margin:2px auto 10px" id="sheet-handle"></div>
+            <div style="display:flex;gap:12px;align-items:center"><div class="cover" style="--a:#7a5c3e;width:52px;flex:none"><img src="assets/6050.jpg" alt="" onerror="this.remove()"></div><div><div class="t">The Essential Turing</div><div class="s">56% · drag me down, or flick</div></div></div>
+          </div>
+        </div>
+        <div style="margin-top:10px"><span class="btn" style="margin:0" id="sheet-reopen">Reopen sheet</span></div>
+      </div>
+
+      <div class="panel"><b>5 · Keyboard = no animation</b><div class="s" style="margin:4px 0 12px">Click the list, then ↑/↓. Selection moves instantly — keyboard actions repeat hundreds of times a day; animating them feels laggy (Raycast rule).</div>
+        <div id="kbd-list" tabindex="0" style="outline:none">
+          <div class="itemrow kbdrow sel" style="margin-bottom:6px"><div class="grow"><div class="t">The Essential Turing</div></div><span class="pct">56%</span></div>
+          <div class="itemrow kbdrow" style="margin-bottom:6px"><div class="grow"><div class="t">The Intelligence Trap</div></div><span class="pct">1%</span></div>
+          <div class="itemrow kbdrow" style="margin-bottom:0"><div class="grow"><div class="t">Systems Programming with Zig</div></div><span class="pct">7%</span></div>
+        </div>
+      </div>
+
+      <div class="panel"><b>6 · What deliberately does NOT animate</b><div class="s" style="line-height:1.7;margin-top:6px">
+        · Mode switches via keyboard/palette — instant<br>
+        · Result-list hover in Research (tens/day) — colour only, no movement<br>
+        · Progress numbers while reading — functional data updates directly<br>
+        · Page swaps in the shell — instant (today’s AppShell rule, kept)<br>
+        · ⌘K palette open/close — 100+/day tier, no animation ever<br>
+        Springs reserved for: sheet drag settle, panel resize release, queue drag reorder.</div>
+      </div>
+    </div>
+  </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px">
+      <div class="panel"><b>7 · Mode swap (Find ↔ Research ↔ Explore)</b><div class="s" style="margin:4px 0 12px">Mouse switch: crossfade + 2px blur, ~220ms total, ease-out — bridges two very different layouts (rail/content) without morphing geometry. Keyboard/⌘K switch: <b>instant</b>, no transition (frequency rule). Click the box, then press 1 / 2 / 3 to feel the difference.</div>
+        <div class="seg" style="margin-bottom:10px" id="mode-seg"><span class="on" data-mode="find" style="cursor:pointer">Find</span><span data-mode="research" style="cursor:pointer">Research</span><span data-mode="explore" style="cursor:pointer">Explore</span></div>
+        <div class="swapbox" id="mode-preview" tabindex="0" style="border:1px solid var(--border);border-radius:12px;background:var(--surface-0);padding:16px;min-height:118px;outline:none">
+          <div class="kicker" id="mp-kicker">FIND</div><div id="mp-title" style="font-weight:650;font-size:16px;margin:3px 0">Find a book</div><div class="s" id="mp-body">Rows/covers list + detail. Same query as every mode.</div>
+        </div>
+      </div>
+
+      <div class="panel"><b>8 · Affordances &amp; tag colours</b><div class="s" style="margin:4px 0 12px">Colour means something or it means nothing: semantic tints only (type/status/destructive), freeform tags stay neutral. Press-scale belongs to the clickable thing — whole card <i>or</i> only its buttons, never both.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+          <span class="pill paper">Paper</span><span class="pill thesis">Thesis</span><span class="pill">Book</span><span class="pill">eBook</span>
+          <span class="pill finished">Finished</span><span class="pill queued">Queued</span><span class="pill">transformers</span><span class="pill">machine-learning</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+          <span class="btn primary" style="margin:0">Primary</span><span class="btn" style="margin:0">Secondary</span><span class="s" style="color:var(--link);font-weight:600">Text link</span><span class="del" style="font-size:13px">Delete</span><span class="btn" style="margin:0;opacity:.45;pointer-events:none">Disabled</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="panel clickable" style="margin:0;padding:12px"><div class="s" style="font-weight:700;color:var(--text)">Whole card clickable</div><div class="s">Continue card — press scales the card (.98), opens reader.</div></div>
+          <div class="panel" style="margin:0;padding:12px"><div class="s" style="font-weight:700;color:var(--text)">Container, buttons only</div><div class="s" style="margin-bottom:8px">Detail panel — card itself does nothing; buttons press (.97).</div><span class="btn primary" style="margin:0">Continue reading</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="frame-note"><b>Motion lab:</b> live demos 1–5. Production rules: <code>--ease-out cubic-bezier(.23,1,.32,1)</code> enter/exit · <code>--ease-in-out</code> on-screen moves · press 160ms · popovers 180ms origin-aware from scale(.95) · panel 250/200ms asymmetric · transitions not keyframes · <code>prefers-reduced-motion</code> drops movement, keeps fades. Feel-check in slow motion / DevTools animation inspector before locking values.</div>
+</section>
+
+<footer style="padding:0 28px 30px" class="note">
+  Hi-fi v1 — light tokens from <code>app.css</code>, live data snapshot 2026-12-26 (4,598 catalog · 102 in progress · queue 11 · 9 collections). Annotations in Explore detail are sample-presented (live per-item annotations not sampled). Next decision: target platform for implementation (Svelte here vs Rune) — this file serves either.
+</footer>
+<script>
+(function(){
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Frame entrances: one-shot, staggered slightly by DOM order (30-60ms apart).
+  var frames = document.querySelectorAll(".frame");
+  if ("IntersectionObserver" in window && !reduced) {
+    var io = new IntersectionObserver(function(es){
+      es.forEach(function(e){ if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
+    }, {threshold: 0.08});
+    frames.forEach(function(f,i){ f.style.transitionDelay = (i % 4) * 40 + "ms"; io.observe(f); });
+  } else { frames.forEach(function(f){ f.classList.add("in"); }); }
+
+  // Lab 1: overdone press, for contrast (good one uses the global .btn rule)
+  var hard = document.getElementById("press-hard");
+  if (hard) hard.addEventListener("pointerdown", function(){ hard.style.transform = "scale(.85)"; });
+  if (hard) hard.addEventListener("pointerup", function(){ hard.style.transform = ""; });
+  if (hard) hard.addEventListener("pointerleave", function(){ hard.style.transform = ""; });
+
+  // Lab 2: popover + curve switch
+  var pop = document.getElementById("pop"), popBtn = document.getElementById("pop-btn");
+  var cOut = document.getElementById("curve-out"), cIn = document.getElementById("curve-in");
+  if (popBtn && pop) popBtn.addEventListener("click", function(){ pop.classList.toggle("open"); });
+  if (cOut) cOut.addEventListener("click", function(){ pop.classList.remove("easein"); cOut.style.fontWeight = "700"; cIn.style.fontWeight = "400"; });
+  if (cIn) cIn.addEventListener("click", function(){ pop.classList.add("easein"); cIn.style.fontWeight = "700"; cOut.style.fontWeight = "400"; });
+
+  // Lab 3: panel toggle (interruptible transition) + grip resize (direct drag, no spring)
+  var panel = document.getElementById("panel-demo"), grip = document.getElementById("panel-grip"), pw = document.getElementById("panel-w");
+  var tog = document.getElementById("panel-toggle");
+  if (tog && panel) tog.addEventListener("click", function(){ panel.classList.toggle("closed"); });
+  if (grip && panel) {
+    var startX = 0, startW = 300, dragging = false;
+    grip.addEventListener("pointerdown", function(e){ dragging = true; startX = e.clientX; startW = panel.offsetWidth; grip.setPointerCapture(e.pointerId); });
+    grip.addEventListener("pointermove", function(e){
+      if (!dragging) return;
+      var w = Math.max(210, Math.min(420, startW - (e.clientX - startX)));
+      panel.style.width = w + "px"; if (pw) pw.textContent = w + "px";
+    });
+    grip.addEventListener("pointerup", function(){ dragging = false; });
+    grip.addEventListener("dblclick", function(){ panel.style.width = "300px"; if (pw) pw.textContent = "300px"; });
+  }
+
+  // Lab 4: sheet drag — 1:1 follow, rubber-band above top, velocity dismiss
+  var sheet = document.getElementById("sheet-demo"), handle = document.getElementById("sheet-handle"), reopen = document.getElementById("sheet-reopen");
+  if (sheet) {
+    var sy = 0, dy = 0, t0 = 0, sdrag = false;
+    function grab(e){ sdrag = true; sy = e.clientY; dy = 0; t0 = performance.now(); sheet.classList.add("dragging"); sheet.setPointerCapture && sheet.setPointerCapture(e.pointerId); }
+    sheet.addEventListener("pointerdown", grab);
+    if (handle) handle.addEventListener("pointerdown", grab);
+    sheet.addEventListener("pointermove", function(e){
+      if (!sdrag) return;
+      dy = e.clientY - sy;
+      var y = dy < 0 ? dy * 0.35 : dy; // rubber-band upward
+      sheet.style.transform = "translateY(" + y + "px)";
+    });
+    function release(){
+      if (!sdrag) return; sdrag = false; sheet.classList.remove("dragging");
+      var v = Math.abs(dy) / Math.max(1, performance.now() - t0);
+      if (dy > 90 || v > 0.5) { sheet.style.transform = "translateY(110%)"; }
+      else { sheet.style.transform = ""; dy = 0; }
+    }
+    sheet.addEventListener("pointerup", release);
+    sheet.addEventListener("pointercancel", release);
+  }
+  if (reopen && sheet) reopen.addEventListener("click", function(){ sheet.style.transform = ""; });
+
+  // Lab 5: keyboard selection — instant, no transition by design
+  var list = document.getElementById("kbd-list");
+  if (list) {
+    var rows = list.querySelectorAll(".kbdrow"), idx = 0;
+    list.addEventListener("keydown", function(e){
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      rows[idx].classList.remove("sel");
+      idx = e.key === "ArrowDown" ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx - 1);
+      rows[idx].classList.add("sel");
+    });
+    rows.forEach(function(r, i){ r.addEventListener("click", function(){ rows[idx].classList.remove("sel"); idx = i; r.classList.add("sel"); }); });
+  }
+  // Lab 7: mode swap — mouse animates (crossfade+blur), keyboard instant
+  var MODES = {
+    find: ["FIND", "Find a book", "Rows/covers list + detail. Same query as every mode."],
+    research: ["RESEARCH", "Research workbench", "Dense sub-line table + Details/Annotations tabs."],
+    explore: ["EXPLORE", "The shelf", "Rail-less topbar, continue hero, flowing category shelves."]
+  };
+  var segBtns = document.querySelectorAll("#mode-seg span[data-mode]");
+  var preview = document.getElementById("mode-preview");
+  function setMode(m, animate) {
+    segBtns.forEach(function(b){ b.classList.toggle("on", b.dataset.mode === m); });
+    var apply = function(){
+      document.getElementById("mp-kicker").textContent = MODES[m][0];
+      document.getElementById("mp-title").textContent = MODES[m][1];
+      document.getElementById("mp-body").textContent = MODES[m][2];
+      if (preview) preview.classList.remove("out");
+    };
+    if (animate && !reduced && preview) { preview.classList.add("out"); setTimeout(apply, 110); }
+    else apply();
+  }
+  segBtns.forEach(function(b){ b.addEventListener("click", function(){ setMode(b.dataset.mode, true); }); });
+  if (preview) preview.addEventListener("keydown", function(e){
+    var map = { "1": "find", "2": "research", "3": "explore" };
+    if (map[e.key]) { e.preventDefault(); setMode(map[e.key], false); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -169,6 +169,25 @@ function decodeHtmlEntities(s: string): string {
     .replaceAll("&nbsp;", " ");
 }
 
+/** Descriptions (EPUB dc:description) often carry XHTML markup. Strip
+ *  tags first so encoded entities like &lt; survive as literal text,
+ *  then decode entities (named + numeric) and clean whitespace. */
+function cleanDescription(s: string): string {
+  const stripped = s
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]*>/g, " ");
+  const decoded = decodeHtmlEntities(stripped)
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _m;
+    })
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _m;
+    });
+  return cleanMetadata(decoded);
+}
+
 function firstXMLField(xml: string, field: string): string {
   const re = new RegExp(
     `<(?:[a-zA-Z]+:)?${field}[^>]*>(.*?)</(?:[a-zA-Z]+:)?${field}>`,
@@ -356,7 +375,7 @@ export async function extractEPUBMetadata(
 
   const title = firstXMLField(opfXml, "title");
   const author = allXMLFields(opfXml, "creator").join(", ");
-  const description = firstXMLField(opfXml, "description");
+  const description = cleanDescription(firstXMLField(opfXml, "description"));
   const date = firstXMLField(opfXml, "date");
   const publisher = firstXMLField(opfXml, "publisher");
   const language = firstXMLField(opfXml, "language");
@@ -475,7 +494,7 @@ export async function extractPDF(
     if (authorEvidence) metadataEvidence.push(authorEvidence);
   }
   if (subject) {
-    item.description = cleanMetadata(subject);
+    item.description = cleanDescription(subject);
     const descriptionEvidence = evidence(
       "description",
       item.description,
@@ -726,7 +745,7 @@ export async function scanDirectory(
           }
           item.authors = epub.author || extractAuthors(filename);
           if (epub.description) {
-            item.description = cleanMetadata(epub.description);
+            item.description = cleanDescription(epub.description);
           }
           item.year = epub.year || extractYear(filename);
           item.publisher = cleanMetadata(epub.publisher);

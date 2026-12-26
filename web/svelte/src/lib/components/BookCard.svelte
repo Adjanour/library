@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { highlight, typeIcon } from '$lib/utils';
+  import { highlight, stripHtml, typeIcon } from '$lib/utils';
   import { warmEpubOnIntent } from '$lib/epubCache';
   import { warmPdfOnIntent } from '$lib/pdfWarm';
   import { reducedMotion } from '$lib/motion';
@@ -23,9 +23,7 @@
   const coverColors = ['#303d65', '#385854', '#6c414d', '#715134', '#494065'];
   let coverColor = $derived(coverColors[item.id % coverColors.length]);
   let format = $derived(item.filename.split('.').pop()?.toUpperCase() || item.type);
-  let matchSnippet = $derived(
-    item.match_snippet?.replace(/<\/?mark>/g, '').replace(/\s+/g, ' ').trim() ?? ''
-  );
+  let matchSnippet = $derived(stripHtml(item.match_snippet ?? ''));
   let stamp = $derived(isReading ? (progressPercent >= 100 ? 'Finished' : 'Reading') : '');
 
   // Pointer-tracked cover tilt: the cover leans toward the cursor like a
@@ -41,8 +39,8 @@
     if (rect.width === 0 || rect.height === 0) return;
     const px = (event.clientX - rect.left) / rect.width - 0.5;
     const py = (event.clientY - rect.top) / rect.height - 0.5;
-    tiltY = px * 16;
-    tiltX = py * -11;
+    tiltY = px * 5;
+    tiltX = py * -4;
     glareX = (px + 0.5) * 100;
   }
   function onIntent() {
@@ -71,11 +69,11 @@
     </label>
   {/if}
   <button data-item-id={item.id} class="block w-full text-left" aria-pressed={isSelected} onpointerenter={onIntent} onfocus={onIntent} onclick={() => onClick(item)}>
-    <div class="cover-stage relative mx-auto aspect-[2/3] w-[86%]" aria-hidden="true">
+    <div class="cover-stage relative aspect-[2/3] w-full" aria-hidden="true">
       <div class="cover-3d absolute inset-0 rounded-md" class:paper-cover={isPdf} style:--cover-color={coverColor}>
         {#if supportsThumbnail && !thumbnailFailed}
           <img src={`/api/thumbnail/${item.id}`} alt="" loading="lazy" decoding="async"
-            class="h-full w-full object-contain" onerror={() => (thumbnailFailed = true)} />
+            class="h-full w-full object-cover" onerror={() => (thumbnailFailed = true)} />
         {:else}
           <div class="book-cover flex h-full w-full flex-col justify-between overflow-hidden rounded-md p-[7%] text-white">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.2" class="opacity-70"><path d={typeIcon(item.type)} /></svg>
@@ -85,8 +83,7 @@
       </div>
       {#if stamp}<span class="ui-stamp absolute -left-1.5 top-2 z-10">{stamp}</span>{/if}
     </div>
-    <div class="shelf" aria-hidden="true"></div>
-    <div class="book-title line-clamp-2 px-0.5 text-sm font-medium leading-snug" title={item.title}>{@html highlight(item.title, query)}</div>
+    <div class="book-title mt-2.5 line-clamp-2 px-0.5 text-sm font-medium leading-snug" title={item.title}>{@html highlight(stripHtml(item.title), query)}</div>
     <div class="mt-1 truncate px-0.5 text-xs text-text-secondary">{item.authors || 'Unknown author'}</div>
     {#if query && matchSnippet}
       <div class="mt-1.5 line-clamp-2 px-0.5 text-xs leading-snug text-text-secondary">{matchSnippet}</div>
@@ -112,9 +109,11 @@
      spine shadow on its left edge, and grounds itself with a soft shadow
      that deepens as it lifts toward the reader. */
   .cover-3d {
+    overflow: hidden;
+    border: 1px solid var(--border);
     transform: perspective(900px) rotateY(calc(var(--ry, 0) * 1deg)) rotateX(calc(var(--rx, 0) * 1deg));
     transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1), filter 200ms ease-out;
-    filter: drop-shadow(0 10px 16px var(--cover-shadow));
+    filter: drop-shadow(0 4px 10px var(--cover-shadow));
   }
   .book-card:hover .cover-3d,
   .book-card:focus-within .cover-3d {
@@ -127,17 +126,17 @@
     border-radius: inherit;
     pointer-events: none;
     box-shadow:
-      inset 5px 0 8px -4px rgb(0 0 0 / 28%),
-      inset -2px 0 3px -1px rgb(255 255 255 / 22%),
-      inset 0 1px 0 rgb(255 255 255 / 14%);
+      inset 3px 0 5px -3px rgb(0 0 0 / 14%),
+      inset -1px 0 2px -1px rgb(255 255 255 / 14%),
+      inset 0 1px 0 rgb(255 255 255 / 10%);
     z-index: 2;
   }
   .book-card:hover .cover-3d,
   .book-card:focus-within .cover-3d {
-    filter: drop-shadow(0 18px 24px var(--cover-shadow-hover));
+    filter: drop-shadow(0 8px 16px var(--cover-shadow-hover));
   }
   .book-card:focus-within .cover-3d {
-    transform: perspective(900px) rotateY(-6deg) rotateX(2deg);
+    transform: perspective(900px) rotateY(-3deg) rotateX(1deg);
     outline: 2px solid var(--link);
     outline-offset: 3px;
   }
@@ -156,38 +155,11 @@
     outline: 2px solid var(--link);
     outline-offset: 3px;
   }
-  /* The shelf the book stands on: a plank with a lit top edge, a shaded
-     front face, and a grounding shadow spilling onto the surface below. */
-  .shelf {
-    position: relative;
-    height: 9px;
-    margin: 12px -8px 10px;
-    border-radius: 2px;
-    background: linear-gradient(to bottom, var(--raised-top), var(--surface-3) 58%, color-mix(in srgb, var(--surface-3) 80%, black));
-    box-shadow: var(--shelf-shadow);
-    transition: box-shadow 250ms ease-out, background-color 250ms ease-out;
-  }
-  .shelf::after {
-    content: "";
-    position: absolute;
-    left: 5%;
-    right: 5%;
-    top: 100%;
-    height: 7px;
-    background: radial-gradient(ellipse at center, var(--shelf-pool), transparent 70%);
-  }
-  .book-card:hover .shelf {
-    box-shadow: var(--shelf-shadow-hover);
-  }
-  .chosen .shelf {
-    background: linear-gradient(to bottom, var(--ink-top), var(--ink-bottom));
-  }
   .book-cover {
     background: linear-gradient(90deg, rgb(0 0 0 / 25%) 0 5%, transparent 9%), var(--cover-color);
   }
-  /* Paper first-page thumbnails are letterboxed inside the 2:3 stage;
-     a paper-toned backing makes the sheet read as one surface instead
-     of a white page floating between black bars. */
+  /* PDF first pages fill the 2:3 tile edge-to-edge (object-cover), so
+     a paper thumbnail reads as a cover, not a floating sheet. */
   .paper-cover { background: #f7f5f0; }
   .cover-title { font: 400 0.85rem/1.2 "IBM Plex Serif", Georgia, serif; }
   .book-title { min-height: 2lh; }

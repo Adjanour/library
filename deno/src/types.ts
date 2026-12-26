@@ -278,6 +278,7 @@ export interface ReadingDashboard {
   total_reading_minutes: number;
   today_reading_minutes: number;
   week_reading_minutes: number;
+  daily_minutes: { date: string; minutes: number }[];
 }
 
 export interface ReadingStatusItem {

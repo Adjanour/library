@@ -43,7 +43,7 @@
   <div class="grid gap-4 md:grid-cols-2">
     {#each dashboard.currently_reading as entry}
       <a
-        class="library-fade-in group flex gap-4 rounded-xl border border-border bg-surface-1 p-5 transition-colors hover:bg-surface-2"
+        class="library-fade-in clickable-card group flex gap-4 rounded-xl border border-border bg-surface-1 p-5 transition-colors hover:bg-surface-2"
         href={`/reader/${entry.item.id}?returnTo=${encodeURIComponent('/continue')}`}
       >
         <span class="block h-24 w-16 shrink-0 overflow-hidden rounded-md border border-border {entry.item.filename?.toLowerCase().endsWith('.pdf') ? 'bg-[#f7f5f0]' : 'bg-surface-2'}">

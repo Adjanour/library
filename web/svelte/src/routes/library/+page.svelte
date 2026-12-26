@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
+  import { page } from "$app/state";
   import BookCard from "$lib/components/BookCard.svelte";
   import LibraryTable from "$lib/components/LibraryTable.svelte";
   import SelectMenu from "$lib/components/SelectMenu.svelte";
@@ -37,6 +38,15 @@
     defaultCatalogQuery,
     type CatalogQuery,
   } from "$lib/catalogQuery";
+  import type { Mode } from "$lib/catalogQuery";
+  import { initModeState, lastMode, rememberMode } from "$lib/modes/modeState.svelte";
+  import { getPreviewDefault } from "$lib/settings/uiPrefs.svelte";
+  import ResearchTable from "$lib/modes/ResearchTable.svelte";
+  import ResearchAnnotations from "$lib/modes/ResearchAnnotations.svelte";
+  import ExploreMode from "$lib/modes/ExploreMode.svelte";
+  import QueueView from "$lib/modes/QueueView.svelte";
+  import RecentView from "$lib/modes/RecentView.svelte";
+  import SmartShelves from "$lib/modes/SmartShelves.svelte";
 
   let catalog = $state<CatalogQuery>(defaultCatalogQuery());
   let items = $state<Item[]>([]);
@@ -58,6 +68,10 @@
   let errorDetail = $state<string | undefined>(undefined);
   let previewOpen = $state(true);
   let filtersOpen = $state(false);
+  let railView = $state<"queue" | "recent" | null>(null);
+  let researchTab = $state<"details" | "annotations">("details");
+  let modeAnim = $state(false);
+  let appliedSearch = "";
   let view = $state<"covers" | "table">("covers");
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let loadVersion = 0;
@@ -87,7 +101,9 @@
   }
 
   async function load(nextPage = catalog.page) {
-    const request = { ...catalog, page: nextPage };
+    // Research mode is papers-only by definition; enforce at the query
+    // boundary so facet clicks/URLs can't leak other types in.
+    const request = { ...catalog, type: catalog.mode === "research" ? "paper" : catalog.type, page: nextPage };
     const version = ++loadVersion;
     loading = true;
     error = "";
@@ -181,7 +197,11 @@
     filterChanged();
   }
   function clearFilters() {
-    catalog = defaultCatalogQuery();
+    // Preserve the active mode: clearing filters must not bounce
+    // Research/Explore back to Find. Research's own default filter
+    // is type=paper (papers-only mode).
+    catalog = { ...defaultCatalogQuery(), mode: catalog.mode, type: catalog.mode === "research" ? "paper" : "" };
+    syncUrl();
     void load(1);
   }
   function toggleBulk(item: Item) {
@@ -286,22 +306,103 @@
     return title.length > 40 ? `${title.slice(0, 39).trimEnd()}…` : title;
   }
 
+  function applySearch(search: string) {
+    const params = new URLSearchParams(search);
+    catalog = catalogQueryFromParams(params);
+    if (catalog.mode === "research") catalog = { ...catalog, type: "paper" };
+    initModeState(catalog.mode);
+    if (!params.has("mode") && lastMode() !== "find") {
+      catalog = { ...catalog, mode: lastMode() };
+    }
+    searchScope = params.get("scope") === "content" ? "content" : "catalog";
+    const rail = params.get("rail");
+    railView = rail === "queue" || rail === "recent" ? rail : null;
+    researchTab = "details";
+    modeAnim = localStorage.getItem("library-mode-anim") === "1";
+    localStorage.removeItem("library-mode-anim");
+    view =
+      params.get("view") === "table" ||
+      (!params.has("view") && localStorage.getItem("library-catalog-view") === "table")
+        ? "table"
+        : "covers";
+    previewOpen = params.has("preview") ? params.get("preview") !== "closed" : getPreviewDefault();
+    appliedSearch = search;
+  }
+
+  function syncUrl() {
+    const params = catalogQueryToParams(catalog);
+    if (searchScope === "content") params.set("scope", "content");
+    if (view !== "covers") params.set("view", view);
+    if (!previewOpen) params.set("preview", "closed");
+    if (railView) params.set("rail", railView);
+    const search = params.toString();
+    appliedSearch = search ? `?${search}` : "";
+    void goto(`/library${search ? `?${search}` : ""}`, { replaceState: true, keepFocus: true, noScroll: true });
+  }
+
+  /** Mouse switches animate (crossfade+blur via .mode-anim); keyboard switches are instant. */
+  function setMode(next: Mode, animate: boolean) {
+    if (catalog.mode === next && !railView) return;
+    modeAnim = animate;
+    railView = null;
+    catalog = {
+      ...catalog,
+      mode: next,
+      // Research is papers-only; other modes preserve the carried query.
+      type: next === "research" ? "paper" : catalog.type,
+    };
+    rememberMode(next);
+    syncUrl();
+    if (next !== "explore" && items.length === 0 && searchScope === "catalog") void load(catalog.page);
+  }
+
+  function navigateSelection(dir: 1 | -1) {
+    if (!items.length) return;
+    const idx = selected ? items.findIndex((i) => i.id === selected!.id) : -1;
+    const next = idx < 0 ? 0 : Math.min(items.length - 1, Math.max(0, idx + dir));
+    void select(items[next]);
+  }
+
+  function onModeKeys(event: KeyboardEvent) {
+    const target = event.target as HTMLElement | null;
+    if (target?.matches?.("input, textarea, select, [contenteditable]")) return;
+    if (event.key === "1") setMode("find", false);
+    else if (event.key === "2") setMode("research", false);
+    else if (event.key === "3") setMode("explore", false);
+  }
+
+  // External navigations (sidebar pill/links) change ?mode=/?rail= while
+  // this page stays mounted; internal syncUrl() updates appliedSearch
+  // first so its own echo is ignored.
+  $effect(() => {
+    const search = page.url.search;
+    if (search === appliedSearch) return;
+    const prev = { ...catalog, scope: searchScope, view, previewOpen, railView };
+    applySearch(search);
+    const same =
+      prev.mode === catalog.mode && prev.q === catalog.q && prev.type === catalog.type &&
+      prev.category === catalog.category && prev.purpose === catalog.purpose && prev.tag === catalog.tag &&
+      prev.sort === catalog.sort && prev.page === catalog.page && prev.scope === searchScope &&
+      prev.view === view && prev.previewOpen === previewOpen && prev.railView === railView;
+    if (!same) { if (!modeAnim) modeAnim = false; void load(catalog.page); }
+  });
+
+  // Research detail should never open empty: keep a selection in sync
+  // with the current paper list (first row on entry/filter change).
+  $effect(() => {
+    if (catalog.mode !== "research" || items.length === 0) return;
+    if (!selected || !items.some((i) => i.id === selected!.id)) {
+      void select(items[0]);
+    }
+  });
+
   function setView(next: "covers" | "table") {
     view = next;
     localStorage.setItem("library-catalog-view", next);
   }
 
   onMount(() => {
-    const params = new URLSearchParams(window.location.search);
-    catalog = catalogQueryFromParams(params);
-    searchScope = params.get("scope") === "content" ? "content" : "catalog";
-    view =
-      params.get("view") === "table" ||
-      (!params.has("view") &&
-        localStorage.getItem("library-catalog-view") === "table")
-        ? "table"
-        : "covers";
-    previewOpen = params.get("preview") !== "closed";
+    applySearch(window.location.search);
     // Page size comes from settings before the first query so the initial
     // page holds the user's configured number of books.
     void api
@@ -319,14 +420,38 @@
   });
 </script>
 
-<svelte:window onpointerdown={closeFiltersOutside} onkeydown={closeFiltersOnEscape} />
+<svelte:window onpointerdown={closeFiltersOutside} onkeydown={(e) => { closeFiltersOnEscape(e); onModeKeys(e); }} />
 
 <div
   class="library-page flex h-full min-h-0 flex-col gap-4 overflow-y-auto px-4 py-5 md:overflow-hidden md:px-7 md:py-6"
-  class:preview-hidden={!previewOpen || !selected}
+  class:preview-hidden={!previewOpen || !selected || catalog.mode === "research"}
 >
+{#key catalog.mode}
+<div class="mode-surface flex min-h-0 flex-1 flex-col" class:mode-anim={modeAnim}>
+{#if catalog.mode === "explore"}
+  <ExploreMode
+    {dashboard}
+    {categories}
+    mode={catalog.mode}
+    onMode={(m) => setMode(m, true)}
+    onRead={read}
+    onSearch={(q) => { catalog = { ...catalog, mode: "find", q, page: 1 }; rememberMode("find"); syncUrl(); void load(1); }}
+    onSeeAllCategory={(category) => { catalog = { ...catalog, mode: "find", q: "", type: "", tag: "", purpose: "", category, page: 1 }; rememberMode("find"); syncUrl(); void load(1); }}
+  />
+{:else if railView === "queue"}
+  <div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-7">
+    <h2 class="ui-title mb-4 text-xl text-text-primary">Reading queue</h2>
+    <QueueView />
+  </div>
+{:else if railView === "recent"}
+  <div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-7">
+    <h2 class="ui-title mb-4 text-xl text-text-primary">Recent activity</h2>
+    <RecentView />
+  </div>
+{:else}
   <header class="catalog-header flex min-w-0 shrink-0 flex-col gap-3 px-1">
     <div class="flex flex-wrap items-center gap-2.5">
+      {#if catalog.mode === "find"}
       <div
         class="flex shrink-0 gap-0.5 rounded-full border border-border bg-surface-2/70 p-1 shadow-sm"
         role="group" aria-label="Catalog view"
@@ -346,6 +471,7 @@
           Table
         </button>
       </div>
+      {/if}
 
       <div class="flex min-w-0 flex-1 basis-[18rem] justify-center px-1">
         <form
@@ -411,7 +537,7 @@
                 id="catalog-filters-panel"
                 role="dialog"
                 aria-label="Catalog filters"
-                class="ui-popover absolute end-0 top-full z-30 mt-2 max-h-[calc(100dvh-7rem)] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-border bg-surface-1/95 p-4 shadow-raised backdrop-blur"
+                class="ui-popover absolute end-0 top-full z-30 mt-2 max-h-[calc(100dvh-7rem)] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-border bg-surface-1/95 p-3.5 shadow-raised backdrop-blur"
                 style="transform-origin: top right"
               >
                 <div class="flex items-center justify-between">
@@ -420,7 +546,7 @@
                     <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3.5 3.5 9 9M12.5 3.5l-9 9" /></svg>
                   </button>
                 </div>
-                <div class="mt-3 space-y-3">
+                <div class="mt-2.5 space-y-2.5">
                   <div>
                     <span class="ui-label text-text-muted" id="filter-type-label">Type</span>
                     <div class="mt-1.5"><SelectMenu fullWidth value={catalog.type} options={(facets?.type ?? []).map((facet) => ({ value: facet.name, label: `${facet.name} (${facet.count})` }))} placeholder="All types" label="Filter by type" onChange={(value) => { catalog = { ...catalog, type: value }; filterChanged(); }} /></div>
@@ -442,12 +568,12 @@
                     <div class="mt-1.5"><SelectMenu fullWidth value={catalog.sort} options={[{ value: "year", label: "Year (newest first)" }, { value: "added", label: "Date added (newest first)" }, { value: "size", label: "File size (largest first)" }]} placeholder={catalog.q ? "Relevance" : "Title (A–Z)"} label="Sort results" onChange={(value) => { catalog = { ...catalog, sort: value as CatalogQuery["sort"] }; filterChanged(); }} /></div>
                   </div>
                 </div>
-                <div class="mt-4 space-y-2.5 border-t border-border pt-3">
+                <div class="mt-3 space-y-2 border-t border-border pt-2.5">
                   <Toggle checked={previewOpen} onChange={(next) => (previewOpen = next)} label="Show preview pane" />
                   <button type="button" class="ui-button selection-button w-full px-3 py-2 text-xs font-medium" aria-pressed={bulkMode} onclick={() => (bulkMode ? exitBulkMode() : (bulkMode = true))}>{bulkMode ? "Done selecting" : "Select items"}</button>
                 </div>
-                <div class="mt-4 flex items-center justify-between border-t border-border pt-3">
-                  <button type="button" class="text-xs text-accent-text hover:underline disabled:no-underline disabled:opacity-40" disabled={activeFilterCount === 0 && !catalog.q} onclick={clearFilters}>Clear filters</button>
+                <div class="mt-3 flex items-center justify-between border-t border-border pt-2.5">
+                  <button type="button" class="text-xs text-link disabled:opacity-40 disabled:opacity-40" disabled={activeFilterCount === 0 && !catalog.q} onclick={clearFilters}>Clear filters</button>
                   <button type="button" class="ui-button-primary px-3.5 py-1.5 text-xs" onclick={() => (filtersOpen = false)}>Done</button>
                 </div>
               </div>
@@ -469,8 +595,12 @@
 
     <div class="flex items-center justify-between gap-3 border-t border-border pt-3">
       <span aria-live="polite" class="ui-label text-text-muted">{searchScope === "content" ? `${insideMatches.length} matching passages` : `${total.toLocaleString()} items on the shelf`}</span>
-      {#if searchScope === "catalog" && (catalog.q || activeFilterCount > 0 || catalog.sort)}<button type="button" class="text-xs text-accent-text hover:underline" onclick={clearFilters}>Clear filters</button>{/if}
+      {#if searchScope === "catalog" && (catalog.q || activeFilterCount > 0 || catalog.sort)}<button type="button" class="text-xs text-link" onclick={clearFilters}>Clear filters</button>{/if}
     </div>
+
+    {#if catalog.mode === "find"}
+      <SmartShelves current={catalog} onApply={(q) => { catalog = q; syncUrl(); void load(1); }} />
+    {/if}
 
     {#if bulkMode}<div
         class="flex flex-wrap items-end gap-2 rounded-xl border border-border bg-surface-1 p-3"
@@ -530,9 +660,47 @@
       </div>{/if}
   </header>
 
+  {#if catalog.mode === "research"}
+    <div class="research-layout flex min-h-0 flex-1 gap-4">
+      <div class="research-scroll min-w-0 flex-1 overflow-y-auto pr-3.5">
+        <ResearchTable {items} selectedId={selected?.id} onSelect={select} onNavigate={navigateSelection} />
+        <p class="mt-3 px-1 text-xs text-text-muted">{total.toLocaleString()} items</p>
+      </div>
+      <aside class="research-detail flex w-72 shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface-0" aria-label="Research detail">
+        <div class="flex shrink-0 gap-2 border-b border-border px-4 py-3" role="group" aria-label="Research detail tabs">
+          <button type="button" class="ui-button px-3 py-1.5 text-xs" class:!bg-surface-3={researchTab === "details"} aria-pressed={researchTab === "details"} onclick={() => (researchTab = "details")}>Details</button>
+          <button type="button" class="ui-button px-3 py-1.5 text-xs" class:!bg-surface-3={researchTab === "annotations"} aria-pressed={researchTab === "annotations"} onclick={() => (researchTab = "annotations")}>Annotations</button>
+        </div>
+        <div class="min-h-0 flex-1 overflow-y-auto">
+          {#if selected}
+            {#if researchTab === "details"}
+              <DetailPanel
+                item={selected}
+                {progress}
+                {sessions}
+                isQueued={!!dashboard?.queue.some((entry) => entry.item_id === selected?.id)}
+                onOpen={openFile}
+                onDelete={(item) => void remove(item)}
+                onRead={read}
+                onSaved={saved}
+                onProgressChanged={refreshSelected}
+                onQueueChanged={loadFilters}
+                hideEvidenceUi
+                researchForm
+              />
+            {:else}
+              <ResearchAnnotations item={selected} />
+            {/if}
+          {:else}
+            <p class="p-4 text-sm text-text-secondary">Select an item to see its details.</p>
+          {/if}
+        </div>
+      </aside>
+    </div>
+  {:else}
   <!-- The only scroll region: results and their pagination. -->
   <section
-    class="cards-region min-h-0 shrink-0 md:overflow-y-auto md:pr-1"
+    class="cards-region min-h-0 shrink-0 md:overflow-y-auto md:pr-5"
     bind:this={cardsEl}
   >
     {#if error && !hasResults}<EmptyState
@@ -689,6 +857,10 @@
           onQueueChanged={loadFilters}
         /></div>
     </aside>{/if}
+  {/if}
+{/if}
+</div>
+{/key}
 </div>
 
 <style>
@@ -697,6 +869,10 @@
     background: var(--surface-0);
     min-width: 0;
   }
+  /* One radius system per header row: pill controls at this height are
+     fully round (concentric with the segmented track), not squircle. */
+  .catalog-header input.ui-field,
+  .catalog-header .ui-button { border-radius: 999px; }
   .catalog-search-input {
     min-height: 2.5rem;
     padding-inline-start: 2.5rem;
@@ -754,6 +930,31 @@
     border-color: var(--field-border);
   }
   .preview-heading { background: var(--surface-1); }
+  .research-layout { grid-column: 1 / -1; margin-top: 1rem; }
+  .research-scroll { scrollbar-gutter: stable; }
+  /* The mode wrapper is the grid's only item: it must span both rows and
+     let the results section (the one scroll region) shrink within it. */
+  .mode-surface { grid-column: 1 / -1; grid-row: 1 / -1; min-height: 0; }
+  .mode-surface .cards-region { min-height: 0; flex-shrink: 1; }
+  .cards-region { scrollbar-gutter: stable; }
+  /* Mouse mode switches crossfade+blur (~220ms); keyboard switches set
+     modeAnim=false and stay instant. Reduced motion drops both. */
+  .mode-surface.mode-anim { animation: mode-in 220ms var(--ease-out) both; }
+  @keyframes mode-in {
+    from { opacity: 0.35; filter: blur(2px); transform: scale(0.995); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mode-surface.mode-anim { animation: none; }
+  }
+  @media (max-width: 47.99rem) {
+    .research-detail { width: 100% !important; }
+  }
+  /* Narrow content column: stack detail under the table instead of
+     squeezing the table's title column. */
+  @media (max-width: 64rem) {
+    .research-layout { flex-direction: column; }
+    .research-detail { width: 100% !important; }
+  }
   .refetch-bar {
     animation: refetch-slide 1.15s ease-in-out infinite;
   }

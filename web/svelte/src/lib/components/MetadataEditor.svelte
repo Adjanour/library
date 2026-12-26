@@ -1,16 +1,18 @@
 <script lang="ts">
   import { api, type Item, type ItemUpdate } from '$lib/api';
-  import { PURPOSES } from '$lib/utils';
+  import { PURPOSES, stripHtml } from '$lib/utils';
 
   let {
     item,
-    onSaved
+    onSaved,
+    initiallyEditing = false
   }: {
     item: Item;
     onSaved: (updated: Item) => void;
+    initiallyEditing?: boolean;
   } = $props();
 
-  let editing = $state(false);
+  let editing = $state(initiallyEditing);
   let saving = $state(false);
 
   function makeForm(it: Item) {
@@ -21,7 +23,7 @@
       category: it.category,
       purpose: it.purpose,
       tags: it.tags,
-      description: it.description
+      description: stripHtml(it.description)
     };
   }
 
@@ -30,7 +32,7 @@
   // Sync form when the selected item changes
   $effect(() => {
     form = makeForm(item);
-    editing = false;
+    editing = initiallyEditing;
   });
 
   async function save() {

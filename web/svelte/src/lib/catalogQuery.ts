@@ -2,7 +2,12 @@ export const catalogSorts = ["", "year", "added", "size"] as const;
 
 export type CatalogSort = (typeof catalogSorts)[number];
 
+export const catalogModes = ["find", "research", "explore"] as const;
+
+export type Mode = (typeof catalogModes)[number];
+
 export interface CatalogQuery {
+  mode: Mode;
   q: string;
   type: string;
   category: string;
@@ -13,6 +18,7 @@ export interface CatalogQuery {
 }
 
 export const defaultCatalogQuery = (): CatalogQuery => ({
+  mode: "find",
   q: "",
   type: "",
   category: "",
@@ -22,10 +28,16 @@ export const defaultCatalogQuery = (): CatalogQuery => ({
   page: 1,
 });
 
+export function modeFromParams(params: URLSearchParams): Mode {
+  const mode = params.get("mode") ?? "";
+  return (catalogModes as readonly string[]).includes(mode) ? (mode as Mode) : "find";
+}
+
 export function catalogQueryFromParams(params: URLSearchParams): CatalogQuery {
   const sort = params.get("sort") ?? "";
   return {
     ...defaultCatalogQuery(),
+    mode: modeFromParams(params),
     q: params.get("q") ?? "",
     type: params.get("type") ?? "",
     category: params.get("category") ?? "",
@@ -38,6 +50,7 @@ export function catalogQueryFromParams(params: URLSearchParams): CatalogQuery {
 
 export function catalogQueryToParams(query: CatalogQuery): URLSearchParams {
   const params = new URLSearchParams();
+  if (query.mode !== "find") params.set("mode", query.mode);
   if (query.q) params.set("q", query.q);
   if (query.type) params.set("type", query.type);
   if (query.category) params.set("category", query.category);

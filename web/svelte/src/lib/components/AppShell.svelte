@@ -11,6 +11,9 @@
   import SurfaceHeader from './SurfaceHeader.svelte';
   let { title = 'Library', children } = $props<{ title?: string; children: () => unknown }>();
   const isCatalog = $derived(page.url.pathname.startsWith('/library'));
+  // Explore is rail-less (Readest-style): the shell hides the sidebar
+  // while preserving the collapsed preference for other screens.
+  const exploreMode = $derived(isCatalog && page.url.searchParams.get('mode') === 'explore');
   let showPalette = $state(false);
   let isMac = $state(true);
   let sidebarWidth = $state(256);
@@ -116,11 +119,16 @@
         : (media.matches ? 'dark' : 'light');
       document.documentElement.setAttribute('data-theme', theme);
     };
+    const syncSidebarPref = () => {
+      try { sidebarCollapsed = localStorage.getItem('library-sidebar-collapsed') === '1'; } catch { /* ignore */ }
+    };
     media.addEventListener('change', syncSystemTheme);
+    window.addEventListener('library-sidebar-pref-change', syncSidebarPref);
     window.addEventListener('library-theme-change', syncThemeFromSetting);
     window.addEventListener('keydown', handleKeydown);
     return () => {
       media.removeEventListener('change', syncSystemTheme);
+      window.removeEventListener('library-sidebar-pref-change', syncSidebarPref);
       window.removeEventListener('library-theme-change', syncThemeFromSetting);
       window.removeEventListener('keydown', handleKeydown);
     };
@@ -130,13 +138,13 @@
 <div class="flex h-screen bg-surface-0 text-text-primary">
   <div
     class="hidden shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] md:block"
-    style:width={sidebarCollapsed ? '0px' : `${sidebarWidth}px`}
+    style:width={sidebarCollapsed || exploreMode ? '0px' : `${sidebarWidth}px`}
   >
     <div class="h-full" style:width={`${sidebarWidth}px`}>
       <AppSidebar />
     </div>
   </div>
-  {#if !sidebarCollapsed}
+  {#if !sidebarCollapsed && !exploreMode}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="hidden w-1 shrink-0 cursor-col-resize border-r border-border bg-surface-1 transition-colors hover:bg-accent/50 md:block" class:bg-accent={resizing} role="separator" aria-label="Resize sidebar" aria-valuemin="200" aria-valuemax="420" aria-valuenow={sidebarWidth} tabindex="0" onpointerdown={startResize} onkeydown={(event) => { if (event.key === 'ArrowLeft') sidebarWidth = Math.max(200, sidebarWidth - 16); if (event.key === 'ArrowRight') sidebarWidth = Math.min(420, sidebarWidth + 16); }}></div>
@@ -151,7 +159,7 @@
         <div
           class="flex h-full min-h-0 min-w-0 flex-col [grid-area:1/1]"
         >
-          <SurfaceHeader {title} {isCatalog} {theme} {themeMode} {sidebarCollapsed} {scanning} onToggleTheme={toggleTheme} onToggleSidebar={toggleSidebar} onScan={scanLibrary} onQuit={quitApp} onOpenPalette={() => (showPalette = true)} modLabel={isMac ? '⌘' : 'Ctrl'} />
+          <SurfaceHeader {title} {isCatalog} {theme} {themeMode} {sidebarCollapsed} {scanning} hideSearch={exploreMode} onToggleTheme={toggleTheme} onToggleSidebar={toggleSidebar} onScan={scanLibrary} onQuit={quitApp} onOpenPalette={() => (showPalette = true)} modLabel={isMac ? '⌘' : 'Ctrl'} />
           {#if isCatalog}
             <!-- The catalog lays itself out: filters stay put, only the list scrolls. -->
             <div class="min-h-0 flex-1 overflow-hidden">{@render children()}</div>

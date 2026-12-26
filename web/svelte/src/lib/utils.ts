@@ -21,6 +21,25 @@ export function purposeColor(_purpose: string): string {
   return 'text-text-secondary bg-surface-3';
 }
 
+/** Scanner-extracted descriptions (EPUB dc:description) often carry XHTML
+ *  markup and entities. Strip tags, then decode entities, for display. */
+export function stripHtml(input: string): string {
+  if (!input) return '';
+  const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  return input
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&(#x[0-9a-fA-F]+|#\d+|\w+);/g, (m, ent: string) => {
+      if (ent[0] === '#') {
+        const code = ent[1] === 'x' || ent[1] === 'X' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+      }
+      return named[ent] ?? m;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1048576) return `${(bytes / 1024).toFixed(0)} KB`;

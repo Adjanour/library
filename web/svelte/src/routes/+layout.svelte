@@ -27,7 +27,11 @@
     '/shortcuts': 'Shortcuts'
   };
 
-  const title = $derived(titles[page.url.pathname] ?? 'Library');
+  const modeLabel = $derived.by(() => {
+    const m = page.url.searchParams.get('mode');
+    return m === 'research' ? 'Research' : m === 'explore' ? 'Explore' : m === 'find' ? 'Find' : null;
+  });
+  const title = $derived(modeLabel && page.url.pathname.startsWith('/library') ? `All Library — ${modeLabel}` : (titles[page.url.pathname] ?? 'Library'));
   // The reader fills the window on its own; everything else gets the shell.
   const chrome = $derived(!page.url.pathname.startsWith('/reader'));
 

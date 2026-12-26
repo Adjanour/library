@@ -1,6 +1,6 @@
 export type PerformanceTrace = {
   id: number;
-  kind: "request" | "navigation" | "stage" | "long-task" | "long-frame";
+  kind: "request" | "navigation" | "stage" | "long-task" | "long-frame" | "paint" | "interaction";
   name: string;
   duration: number;
   at: number;
@@ -44,7 +44,7 @@ export function configurePerformanceTraceBridge(enabled: boolean) {
 export function isPerformanceRecording() { return recording; }
 export function setPerformanceRecording(enabled: boolean) {
   recording = enabled;
-  if (enabled) clearPerformanceTrace();
+  if (enabled) { clearPerformanceTrace(); startPerformanceObservers(); }
 }
 
 function notify() {
@@ -143,6 +143,24 @@ export function finishNavigationTrace(pathname: string) {
 export function startPerformanceObservers() {
   if (observing || typeof PerformanceObserver === "undefined") return;
   observing = true;
+  // Paint + interaction timing: first paint / FCP / LCP (render times are
+  // startTime, not duration) and slow input events (INP candidates).
+  for (const type of ["paint", "largest-contentful-paint"]) {
+    try {
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          recordPerformanceTrace({ kind: "paint", name: `paint · ${entry.name}`, duration: entry.startTime });
+        }
+      }).observe({ type, buffered: true } as PerformanceObserverInit);
+    } catch { /* older embedded webviews may not expose each observer type */ }
+  }
+  try {
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        recordPerformanceTrace({ kind: "interaction", name: `interaction · ${entry.name}`, duration: entry.duration });
+      }
+    }).observe({ type: "event", durationThreshold: 40, buffered: true } as PerformanceObserverInit);
+  } catch { /* event timing unavailable in this webview */ }
   for (const [type, kind] of [["longtask", "long-task"], ["long-animation-frame", "long-frame"]] as const) {
     try {
       new PerformanceObserver((list) => {

@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Library — three modes, lo-fi wireframes v6</title>
+<style>
+  :root{
+    --ink:#222; --mut:#666; --line:#9a9a9a; --dash:#bbb;
+    --z1:#e8e8e8; --z2:#f4f4f4; --z3:#dedede; --acc:#bbb;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 system-ui,sans-serif;color:var(--ink);background:#fff}
+  header.page{padding:20px 24px 4px}
+  header.page h1{font-size:19px;margin:0 0 4px}
+  header.page p{margin:0;color:var(--mut);max-width:900px}
+  .frame{margin:18px 24px 28px;border:2px solid var(--ink);border-radius:10px;overflow:hidden}
+  .frame-note{padding:8px 14px;background:#f0f0f0;border-top:1px solid var(--line);font-size:12.5px;color:#333}
+  .frame-note b{color:#000}
+  .zone{position:relative;border:1.5px dashed var(--dash);padding:14px}
+  .zone .tag{position:absolute;top:-9px;left:10px;background:#fff;padding:0 6px;font-size:11px;font-weight:700;letter-spacing:.04em;color:#000}
+  .row{display:flex}
+  .rail{width:232px;flex:none;background:var(--z1);border-right:1.5px dashed var(--dash);padding:16px 14px}
+  .center{flex:1;background:var(--z2);border-right:1.5px dashed var(--dash);padding:16px 18px;min-width:0}
+  .detail{width:288px;flex:none;background:var(--z3);padding:16px 14px}
+  .detail.hidden{display:none}
+  .rail.hidden{display:none}
+  .appname{font-weight:700;font-size:16px;margin-bottom:12px}
+  .seg{display:inline-flex;border:1.5px solid var(--line);border-radius:999px;overflow:hidden;margin-bottom:16px;background:#fff}
+  .seg span{padding:5px 12px;font-size:13px}
+  .seg span.on{background:var(--acc);font-weight:700}
+  .navitem{padding:7px 10px;border-radius:6px;margin:2px 0}
+  .navitem.on{background:#fff;border:1px solid var(--line);font-weight:600}
+  .badge{float:right;border:1px solid var(--line);border-radius:999px;padding:0 7px;font-size:11px;background:#fff}
+  .facethead{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--mut);margin:16px 0 4px}
+  .facet{display:flex;justify-content:space-between;padding:4px 10px}
+  .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+  .head h2{font-size:17px;margin:0}
+  .search{border:1.5px solid var(--line);border-radius:8px;background:#fff;color:var(--mut);padding:9px 12px;margin-bottom:10px}
+  .chips{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+  .chip{border:1px solid var(--line);border-radius:999px;background:#fff;padding:2px 10px;font-size:12px}
+  .chip.sugg{border-style:dashed;color:var(--mut)}
+  .itemrow{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:8px 12px;margin-bottom:7px}
+  .itemrow.sel{outline:2px solid #555}
+  .thumb{width:40px;height:54px;flex:none;border:1.5px solid var(--line);background:var(--z3);display:grid;place-items:center;font-weight:700;font-size:12px}
+  .grow{flex:1;min-width:0}
+  .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .s{color:var(--mut);font-size:12.5px}
+  .pill{border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12px;background:#fff;flex:none}
+  .bar{width:76px;height:7px;border:1px solid var(--line);border-radius:99px;background:#fff;flex:none}
+  .bar i{display:block;height:100%;background:#777;border-radius:99px}
+  .pct{width:38px;text-align:right;flex:none;font-variant-numeric:tabular-nums}
+  .covergrid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+  .cover{aspect-ratio:2/3;border:1.5px solid var(--line);background:var(--z3);padding:10px;font-size:13px;display:flex;flex-direction:column;justify-content:space-between}
+  .fake{border:1.5px solid var(--line);background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:10px;color:var(--mut)}
+  .tabs{display:flex;gap:4px;margin-bottom:14px}
+  .tabs span{border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 12px;font-size:13px}
+  .tabs span.on{background:var(--acc);font-weight:700}
+  table{width:100%;border-collapse:separate;border-spacing:0 6px;font-size:13px}
+  th{font-size:11px;letter-spacing:.05em;text-align:left;color:var(--mut);padding:0 8px}
+  td{background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px}
+  td:first-child{border-left:1px solid var(--line);border-radius:7px 0 0 7px;font-weight:600}
+  td:last-child{border-right:1px solid var(--line);border-radius:0 7px 7px 0}
+  tr.sel td{outline:1.5px solid #555}
+  .flag{font-weight:700}
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:11px;font-weight:700;letter-spacing:.05em;color:var(--mut);margin-bottom:3px}
+  .field .in{border:1.5px solid var(--line);border-radius:7px;background:#fff;padding:8px 10px}
+  .field .in.locked{background:var(--z2);color:var(--mut)}
+  .btn{display:flex;align-items:center;justify-content:center;gap:6px;text-align:center;border:1.5px solid var(--line);border-radius:8px;background:#fff;padding:6px 10px;margin-bottom:8px;font-weight:600;font-size:13px;white-space:nowrap}
+  .btn svg{flex:none}
+  .btn.primary{background:var(--acc)}
+  .btnrow{display:flex;gap:8px}.btnrow .btn{flex:1}
+  .hero{display:flex;gap:16px;border:1.5px solid var(--line);border-radius:10px;background:#fff;padding:14px;margin-bottom:16px}
+  .hero .cover{width:104px;flex:none}
+  .kicker{font-size:11px;font-weight:700;letter-spacing:.07em;color:var(--mut)}
+  .hero h3{margin:2px 0 2px;font-size:17px}
+  .shelfhead{display:flex;justify-content:space-between;align-items:baseline;margin:14px 0 8px}
+  .shelfhead b{font-size:15px}
+  .shelf{display:flex;gap:14px}
+  .shelf .cover{width:150px;flex:none}
+  .stat{display:inline-flex;gap:6px;border:1.5px solid var(--line);border-radius:999px;background:#fff;padding:5px 12px;font-size:12.5px}
+  .topbar{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--z1);border-bottom:1.5px dashed var(--dash)}
+  .topbar .search{flex:1;margin:0}
+  .hl{border:1px solid var(--line);border-radius:8px;background:#fff;padding:10px 12px;margin-bottom:8px}
+  .hl .q{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .grip{width:14px;flex:none;background:#cfcfcf;border-left:1px solid var(--line);display:grid;place-items:center;cursor:ew-resize}
+  .note{font-size:12px;color:var(--mut)}
+  .steal{font-size:11px;border:1px dashed #777;border-radius:4px;padding:0 5px;background:#fff}
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>Library — three modes · lo-fi wireframes v6</h1>
+  <p>Grayscale zones only; dash = “steal this zone/behaviour from the Rune prototype”
+     (snaps in <code>../snaps/rune/</code>). Solid = new or changed vs Rune. Mark up:
+     keep / move / cut per tagged zone.</p>
+</header>
+
+<!-- ============ FIND ============ -->
+<section class="frame" id="find">
+  <div class="row">
+    <aside class="rail">
+      <div class="appname">Library</div>
+      <div class="zone" style="padding:14px 8px 8px"><span class="tag">A · MODE PILL <span class="steal">steal: Rune mode_track</span></span>
+        <div class="seg" style="margin:0"><span class="on">Find</span><span>Research</span><span>Explore</span></div>
+      </div>
+      <div class="zone" style="margin-top:14px"><span class="tag">B · RAIL NAV <span class="steal">steal</span></span>
+        <div class="navitem on">Library</div><div class="navitem">Collections <span class="badge">6</span></div>
+        <div class="navitem">Continue</div><div class="navitem">Reading queue <span class="badge">3</span></div>
+        <div class="navitem">Review</div><div class="navitem">Recent</div><div class="navitem">Settings</div>
+      </div>
+      <div class="zone" style="margin-top:14px"><span class="tag">C · FACETS <span class="steal">steal</span></span>
+        <div class="facethead">TYPE</div>
+        <div class="facet"><span>Books</span><span>1,204</span></div>
+        <div class="facet"><span>Papers</span><span>386</span></div>
+        <div class="facet"><span>Theses</span><span>42</span></div>
+        <div class="facethead">CATEGORY</div>
+        <div class="facet"><span>Machine Learning</span><span>218</span></div>
+        <div class="facet"><span>Programming</span><span>154</span></div>
+        <div class="facet"><span>Design</span><span>61</span></div>
+        <p class="note">Click = set filter (same CatalogQuery as today). Counts from /api/stats.</p>
+      </div>
+    </aside>
+
+    <main class="center">
+      <div class="head"><h2>Find a book</h2>
+        <div class="seg" style="margin:0"><span class="on">Rows</span><span>Covers</span></div>
+      </div>
+      <div class="zone"><span class="tag">D · SEARCH + CHIPS <span class="steal">steal</span></span>
+        <div class="search">Search title, author, DOI, tag… <span style="float:right">scope: Library | Inside books</span></div>
+        <div class="chips">
+          <span class="chip">category: machine-learning ✕</span><span class="chip">type: paper ✕</span>
+          <span class="chip sugg">design · 61 +</span><span class="chip sugg">transformers · 40 +</span>
+        </div>
+      </div>
+      <div class="zone" style="margin-top:14px"><span class="tag">E · SAME QUERY, TWO RENDERINGS</span>
+        <div class="itemrow sel"><div class="thumb">AI</div><div class="grow"><div class="t">Attention Is All You Need</div><div class="s">Vaswani et al. · 2017 · Machine Learning</div></div><span class="pill">Paper</span><span class="bar"><i style="width:68%"></i></span><span class="pct">68%</span></div>
+        <div class="itemrow"><div class="thumb">TD</div><div class="grow"><div class="t">The Design of Everyday Things</div><div class="s">Don Norman · 2013 · Design</div></div><span class="pill">Book</span><span class="bar"><i style="width:0%"></i></span><span class="pct">0%</span></div>
+        <div class="itemrow"><div class="thumb">CI</div><div class="grow"><div class="t">Crafting Interpreters</div><div class="s">Robert Nystrom · 2021 · Programming</div></div><span class="pill">Book</span><span class="bar"><i style="width:34%"></i></span><span class="pct">34%</span></div>
+        <div class="itemrow"><div class="thumb">LL</div><div class="grow"><div class="t">LoRA: Low-Rank Adaptation of Large Language Models</div><div class="s">Hu et al. · 2022 · Machine Learning</div></div><span class="pill">Paper</span><span class="bar"><i style="width:12%"></i></span><span class="pct">12%</span></div>
+        <p class="note"><b>v2 — E kept as-is</b> (your call): rows gain category in sub-line vs Rune; Covers rendering = same query as grid, title on face <i>and</i> below kept.</p>
+      </div>
+    </main>
+
+    <aside class="detail">
+      <div class="zone"><span class="tag">F · DETAIL <span class="steal">steal layout</span></span>
+        <div class="thumb" style="width:120px;height:160px;margin:0 0 12px">COVER<br>120×160</div>
+        <div class="t" style="white-space:normal">Attention Is All You Need</div>
+        <div class="s">Vaswani et al. · 2017</div>
+        <div class="chips" style="margin:8px 0"><span class="chip">transformers</span><span class="chip">deep-learning</span><span class="chip">Paper · Machine Learning</span></div>
+        <div class="bar" style="width:100%"><i style="width:68%"></i></div>
+        <p class="s">68% read</p>
+        <div class="btn primary"><svg width="13" height="13" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Continue reading</div>
+        <div class="btn">Add to queue</div>
+        <div class="btn">Mark finished</div>
+        <p class="note"><b>v2 alignment:</b> cover, title and author now share one flush-left edge (was: centred cover over left-aligned text). <b>No evidence/confidence badges anywhere in the three modes</b> — metadata issues get dedicated screens later.</p>
+      </div>
+    </aside>
+  </div>
+  <div class="frame-note"><b>Find — steal:</b> A mode pill · B rail+badge counts · C facet rows · D search+chips · F detail stack (cover→tags→progress→3 actions). <b>v2:</b> E kept as-is; F alignment fixed (one flush-left column); no evidence badges.</div>
+</section>
+
+<!-- ============ RESEARCH ============ -->
+<section class="frame" id="research">
+  <div class="row">
+    <aside class="rail">
+      <div class="appname">Library</div>
+      <div class="seg"><span>Find</span><span class="on">Research</span><span>Explore</span></div>
+      <div class="navitem">Library</div><div class="navitem">Collections</div><div class="navitem">Continue</div>
+      <div class="navitem">Reading queue</div>
+      <div class="navitem on">Review <span class="badge">3</span></div>
+      <div class="navitem">Recent</div><div class="navitem">Settings</div>
+      <div class="facethead">TYPE</div>
+      <div class="facet"><span>Books</span><span>1,204</span></div>
+      <div class="facet"><span>Papers</span><span>386</span></div>
+      <p class="note">Review in rail opens the future dedicated metadata-review screen (not in these three modes). Badge = pending count — new.</p>
+    </aside>
+
+    <main class="center">
+      <div class="head"><h2>Research</h2>
+        <span class="note">1,632 items · same CatalogQuery as Find</span>
+      </div>
+      <div class="zone"><span class="tag">G · DENSE TABLE <span class="steal">steal layout</span></span>
+        <table>
+          <tr><th>TITLE / CREATOR · YEAR</th><th>TYPE</th><th>PROGRESS</th></tr>
+          <tr><td>Attention Is All You Need<div class="s">Vaswani et al. · 2017 · Machine Learning</div></td><td><span class="pill">Paper</span></td><td>68%</td></tr>
+          <tr class="sel"><td>LoRA: Low-Rank Adaptation of Large Language Models<div class="s">Hu et al. · 2022 · Machine Learning</div></td><td><span class="pill">Paper</span></td><td>12%</td></tr>
+          <tr><td>Crafting Interpreters<div class="s">Robert Nystrom · 2021 · Programming</div></td><td><span class="pill">Book</span></td><td>34%</td></tr>
+          <tr><td>Zero to One<div class="s">Peter Thiel · 2014 · Business</div></td><td><span class="pill">Book</span></td><td>0%</td></tr>
+        </table>
+        <p class="note"><b>v3 — G truncation fixed</b> (your call): title gets the full first line, creator/year/category drop to a sub-line; Creator/Year/Category columns removed. <b>v2:</b> no evidence/confidence anywhere in Research — dedicated screens after the three modes.</p>
+      </div>
+    </main>
+
+    <aside class="detail">
+      <div class="tabs"><span class="on">Details</span><span>Annotations</span></div>
+      <div class="zone"><span class="tag">H · TABBED DETAIL <span class="steal">steal</span></span>
+        <div class="field"><label>TITLE</label><div class="in">LoRA: Low-Rank Adaptation…</div></div>
+        <div class="field"><label>DOI / ISBN</label><div class="in locked">10.48550/arXiv.2106.09685 <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="vertical-align:-1px"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg> locked</div></div>
+        <div class="field"><label>PUBLISHER</label><div class="in">arXiv</div></div>
+        <div class="btn primary">Save changes</div>
+        <div class="btnrow"><div class="btn"><svg width="13" height="13" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Resume</div><div class="btn">Finish</div></div>
+        <p class="note"><b>v3 — buttons slimmed, no emojis, icons sparingly</b> (your clarification): single-line, shorter labels (Resume/Finish); icons only where they aid recognition — play on Resume/Continue, copy, lock, close × — labelled commands otherwise text-only. Only Save is primary. Tabs: Details · Annotations (Evidence moved to dedicated screens, after the three modes).</p>
+      </div>
+    </aside>
+  </div>
+  <div class="frame-note"><b>Research — steal:</b> G dense table · H tabbed detail. <b>v2:</b> Evidence column, Evidence tab, Needs-review segment and all confidence badges removed — metadata issues get dedicated screens. Category column added; one primary action; locked fields marked.</div>
+</section>
+
+<!-- ============ EXPLORE ============ -->
+<section class="frame" id="explore">
+  <div class="topbar">
+    <div class="seg" style="margin:0"><span>Find</span><span>Research</span><span class="on">Explore</span></div>
+    <div class="search">Search in 1,632 books…</div>
+    <span class="stat"><b>42m</b> today · <b>3h 06m</b> week · <b>12</b> finished</span>
+  </div>
+  <div class="center" style="border-right:none">
+    <div class="zone"><span class="tag">I · TOPBAR <span class="steal">steal: Rune explore_topbar</span></span>
+      <p class="note" style="margin:0">No rail in Explore. Mode pill moves to topbar; stats cluster = /api/reading/dashboard. Rune snap also had a runtime dot — drop it in Svelte (always-on server), keep only if Rune-native.</p>
+    </div>
+    <div class="zone" style="margin-top:14px"><span class="tag">J · HERO — CONTINUE <span class="steal">steal</span></span>
+      <div class="hero">
+        <div class="cover"><span>Attention Is All You Need</span><span class="s">Vaswani et al.</span></div>
+        <div class="grow">
+          <div class="kicker">CONTINUE READING</div><h3>Attention Is All You Need</h3>
+          <div class="s">Vaswani et al.</div>
+          <div class="bar" style="width:320px;margin:10px 0"><i style="width:68%"></i></div>
+          <span class="s">68% · 12m today · 3h 10m total</span>
+          <div style="margin-top:10px;display:flex;gap:8px"><span class="pill" style="padding:5px 14px">Highlights</span><span class="pill" style="padding:5px 14px;font-weight:700">Resume →</span></div>
+        </div>
+      </div>
+      <p class="note">Hero targets most-recently-active item; clicking a shelf cover re-targets it. Rune snap showed “0m today” here but 42m in stats — wireframes must use one source (/api/reading/dashboard).</p>
+    </div>
+    <div class="zone" style="margin-top:14px"><span class="tag">K · SHELVES <span class="steal">steal pattern, fix density</span></span>
+      <div class="shelfhead"><b>Machine Learning</b><span class="note">See all →</span></div>
+      <div class="shelf">
+        <div class="cover"><span>Attention Is All You Need</span><span class="s">Vaswani et al.</span></div>
+        <div class="cover"><span>LoRA: Low-Rank Adaptation…</span><span class="s">Hu et al.</span></div>
+        <div class="cover"><span>Deep Learning</span><span class="s">Goodfellow et al.</span></div>
+        <div class="cover"><span>Pattern Recognition…</span><span class="s">Bishop</span></div>
+        <div class="cover"><span>Probabilistic ML</span><span class="s">Murphy</span></div>
+      </div>
+      <div class="shelfhead"><b>Programming</b><span class="note">See all →</span></div>
+      <div class="shelf">
+        <div class="cover"><span>Crafting Interpreters</span><span class="s">Nystrom</span></div>
+        <div class="cover"><span>SICP</span><span class="s">Abelson &amp; Sussman</span></div>
+        <div class="cover"><span>Grokking Algorithms</span><span class="s">Bhargava</span></div>
+        <div class="cover"><span>Designing Data-Intensive Apps</span><span class="s">Kleppmann</span></div>
+        <div class="cover"><span>Operating Systems: 3 Easy Pieces</span><span class="s">Arpaci-Dusseau</span></div>
+      </div>
+      <div class="shelfhead"><b>Design</b><span class="note">See all →</span></div>
+      <div class="shelf">
+        <div class="cover"><span>The Design of Everyday Things</span><span class="s">Norman</span></div>
+        <div class="cover"><span>Thinking in Systems</span><span class="s">Meadows</span></div>
+        <div class="cover"><span>African Studies shelf…</span><span class="s">next category ↓</span></div>
+      </div>
+      <p class="note"><b>v2 — K kept and expanded</b> (your call): as many category shelves as the library has, flowing naturally down the page; each shelf is its own query so every row fills edge-to-edge (fixes Rune snap’s 1–2-items-per-shelf emptiness). Covers: uniform 2:3 faces, real thumbnails in hi-fi; overflow scrolls horizontally inside its own row.</p>
+    </div>
+    <p class="note" style="margin-top:12px">Detail in Explore = on-demand panel — framed as zone L below (round 3).</p>
+  </div>
+  <div class="frame-note"><b>Explore — steal:</b> I rail-less topbar + stats · J continue-hero · K faced-out category shelves. <b>v2:</b> K kept and expanded — unlimited category shelves flowing down the page, each filled by its own query; one minutes source.</div>
+</section>
+
+<!-- ============ EXPLORE DETAIL ============ -->
+<section class="frame" id="explore-detail">
+  <div class="topbar">
+    <div class="seg" style="margin:0"><span>Find</span><span>Research</span><span class="on">Explore</span></div>
+    <div class="search">Search in 1,632 books…</div>
+    <span class="stat"><b>42m</b> today · <b>3h 06m</b> week · <b>12</b> finished</span>
+  </div>
+  <div class="row">
+    <div class="center" style="border-right:1.5px dashed var(--dash)">
+      <div class="zone"><span class="tag">L · SHELVES BEHIND PANEL</span>
+        <div class="shelfhead"><b>Machine Learning</b><span class="note">See all →</span></div>
+        <div class="shelf">
+          <div class="cover" style="width:120px"><span>Attention Is All You Need</span><span class="s">Vaswani et al.</span></div>
+          <div class="cover" style="width:120px"><span>LoRA: Low-Rank Adaptation…</span><span class="s">Hu et al.</span></div>
+          <div class="cover" style="width:120px"><span>Deep Learning</span><span class="s">Goodfellow et al.</span></div>
+        </div>
+        <p class="note" style="margin-top:12px">Opening a cover (or hero “Highlights”) slides this panel in from the right; selection stays on the shelf behind it. Close = X icon (top-right of panel) or Esc. <b>Panel is resizable</b> (v4): drag the grip on its left edge, ~260–440px, width persisted, double-click grip resets — same pattern as the app sidebar resize.</p>
+      </div>
+    </div>
+    <div class="grip" title="Drag to resize panel"><svg width="6" height="22" viewBox="0 0 6 22" fill="#555"><circle cx="1.5" cy="4" r="1.2"/><circle cx="4.5" cy="4" r="1.2"/><circle cx="1.5" cy="11" r="1.2"/><circle cx="4.5" cy="11" r="1.2"/><circle cx="1.5" cy="18" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></div>
+    <aside class="detail">
+      <div class="zone" style="padding-top:22px"><span class="tag">M · EXPLORE DETAIL <span class="steal">steal: Rune explore_detail</span></span>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start">
+          <div class="thumb" style="width:120px;height:160px">COVER<br>120×160</div>
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>
+        </div>
+        <div class="t" style="white-space:normal;margin-top:12px">Attention Is All You Need</div>
+        <div class="s">Vaswani et al. · 2017 · Paper</div>
+        <div class="bar" style="width:100%;margin:10px 0 4px"><i style="width:68%"></i></div>
+        <p class="s">68% read · 12m today · 3h 10m total</p>
+        <div class="btn primary" style="margin-top:12px"><svg width="13" height="13" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Resume</div>
+        <div class="facethead" style="margin-top:16px">HIGHLIGHTS · 142</div>
+        <div class="hl"><div style="display:flex;gap:8px;align-items:flex-start"><div class="q grow">“The Transformer is based solely on attention…”</div><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="flex:none;margin-top:2px"><rect x="5" y="5" width="8" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-5A1.5 1.5 0 0 0 3 3.5v5A1.5 1.5 0 0 0 4.5 10H5"/></svg></div><div class="s" style="margin-top:4px">Chapter 3 · p. 112</div></div>
+        <div class="hl"><div style="display:flex;gap:8px;align-items:flex-start"><div class="q grow">“We present a new simple network architecture…”</div><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="flex:none;margin-top:2px"><rect x="5" y="5" width="8" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-5A1.5 1.5 0 0 0 3 3.5v5A1.5 1.5 0 0 0 4.5 10H5"/></svg></div><div class="s" style="margin-top:4px">Abstract · p. 1</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="s">Latest 2 of 142</span><span class="s" style="color:#000;font-weight:600">View all highlights →</span></div>
+        <p class="note" style="margin-top:10px"><b>v4 — highlights don’t scale as a full list</b> (your point): panel shows only the latest 2, one-line truncated, <b>location line kept</b> under each; the rest belong on a dedicated highlights screen (with the other dedicated screens, after the modes). 0 highlights → count hidden + one honest empty-state line. Same flush-left column as F; icons sparingly, no emojis.</p>
+      </div>
+    </aside>
+  </div>
+  <div class="frame-note"><b>Explore detail — steal:</b> M panel (cover → progress → highlights → Resume). <b>v4:</b> panel resizable via left-edge grip (260–440px, persisted); highlights capped at latest 2 with location line kept — full list moves to a dedicated highlights screen later.</div>
+</section>
+
+<!-- ============ RESEARCH ANNOTATIONS TAB ============ -->
+<section class="frame" id="annotations">
+  <div class="row">
+    <main class="center">
+      <div class="head"><h2>Research</h2><span class="note">1,632 items · same CatalogQuery as Find</span></div>
+      <div class="zone"><span class="tag">G · DENSE TABLE (unchanged)</span>
+        <table>
+          <tr><th>TITLE / CREATOR · YEAR</th><th>TYPE</th><th>PROGRESS</th></tr>
+          <tr class="sel"><td>LoRA: Low-Rank Adaptation of Large Language Models<div class="s">Hu et al. · 2022 · Machine Learning</div></td><td><span class="pill">Paper</span></td><td>12%</td></tr>
+          <tr><td>Crafting Interpreters<div class="s">Robert Nystrom · 2021 · Programming</div></td><td><span class="pill">Book</span></td><td>34%</td></tr>
+        </table>
+      </div>
+    </main>
+    <aside class="detail">
+      <div class="tabs"><span>Details</span><span class="on">Annotations</span></div>
+      <div class="zone"><span class="tag">N · ANNOTATIONS TAB <span class="steal">steal: Rune research_detail</span></span>
+        <div class="facethead" style="margin-top:2px">ANNOTATIONS · 142</div>
+        <div class="hl">“The Transformer is based solely on attention mechanisms.”<div class="s" style="margin-top:4px">Chapter 3 · p. 112 · 2d ago</div>
+          <div class="s" style="margin-top:4px;color:#333">Note: baseline for our §4 comparison.</div>
+          <div style="margin-top:6px;display:flex;gap:14px;align-items:center"><span class="s" style="display:flex;gap:5px;align-items:center"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="5" width="8" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-5A1.5 1.5 0 0 0 3 3.5v5A1.5 1.5 0 0 0 4.5 10H5"/></svg>Copy as Markdown</span><span class="s">Delete</span></div>
+        </div>
+        <div class="hl">“We present a new simple network architecture…”<div class="s" style="margin-top:4px">Abstract · p. 1 · 5d ago</div></div>
+        <div style="display:flex;justify-content:space-between"><span class="s">Latest 2 of 142</span><span class="s" style="color:#000;font-weight:600">View all →</span></div>
+        <div class="facethead" style="margin-top:16px">BOOKMARKS · 3</div>
+        <div class="hl" style="padding:7px 12px"><span class="s">Chapter 4 · p. 131 — results table</span></div>
+        <div class="hl" style="padding:7px 12px"><span class="s">Chapter 7 · p. 208 — limitations</span></div>
+        <p class="note"><b>v5:</b> same latest-2 cap as Explore (M) — full annotation/bookmark management belongs to the dedicated highlights screen later. Location + relative time + user note shown; copy per card.</p>
+      </div>
+    </aside>
+  </div>
+  <div class="frame-note"><b>Annotations tab — steal:</b> N keeps M’s highlight presentation (latest 2, location, copy) and adds user note + bookmarks list. No new patterns.</div>
+</section>
+
+<!-- ============ RAIL VIEWS ============ -->
+<section class="frame" id="rail-views">
+  <div class="center" style="border-right:none">
+    <div class="zone"><span class="tag">O · RAIL VIEWS — COLLECTIONS / QUEUE / RECENT <span class="steal">steal: Rune rail_view centres</span></span>
+
+      <div class="shelfhead"><b>Collections</b><span class="note">Hand-curated reading sequences — kept from current screen</span></div>
+      <div class="fake" style="margin-bottom:12px"><div class="facethead" style="margin-top:0">NEW COLLECTION</div>
+        <div style="display:flex;gap:8px"><div class="in" style="flex:1;border:1.5px solid var(--line);border-radius:8px;background:#fff;padding:8px 10px;color:var(--mut)">e.g. Operating systems deep dive</div><div class="in" style="flex:1.4;border:1.5px solid var(--line);border-radius:8px;background:#fff;padding:8px 10px;color:var(--mut)">What is this sequence for? (optional)</div><span class="btn" style="margin:0">Create collection</span></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:18px">
+        <div class="fake" style="margin:0"><b style="color:#000">Algorithms: The Long Way</b><div class="s" style="margin:2px 0 8px">Intuition first, rigour below, Knuth at the summit.</div><div class="shelf"><div class="thumb" style="width:34px;height:46px"></div><div class="thumb" style="width:34px;height:46px"></div><div class="thumb" style="width:34px;height:46px"></div><div class="thumb" style="width:34px;height:46px"></div></div><div class="s" style="margin-top:8px">7 books · ordered sequence</div><div class="s" style="text-align:right">Delete</div></div>
+        <div class="fake" style="margin:0"><b style="color:#000">Compilers: Build the Machine That Builds</b><div class="s" style="margin:2px 0 8px">Interpreters from scratch, the dragon book, and down to LLVM.</div><div class="shelf"><div class="thumb" style="width:34px;height:46px"></div><div class="thumb" style="width:34px;height:46px"></div><div class="thumb" style="width:34px;height:46px"></div></div><div class="s" style="margin-top:8px">5 books · ordered sequence</div><div class="s" style="text-align:right">Delete</div></div>
+        <div class="fake" style="margin:0"><b style="color:#000">Finish the Almost-Finished</b><div class="s" style="margin:2px 0 8px">Books already open, nearest the finish line first.</div><div class="shelf"><div class="thumb" style="width:34px;height:46px"></div><div class="thumb" style="width:34px;height:46px"></div><div class="thumb" style="width:34px;height:46px"></div><div class="thumb" style="width:34px;height:46px"></div></div><div class="s" style="margin-top:8px">10 books · ordered sequence</div><div class="s" style="text-align:right">Delete</div></div>
+      </div>
+      <p class="note" style="margin-bottom:14px">Opening a card keeps the current behaviour: ordered item list with add-from-library search, reorder, remove, edit name/description.</p>
+
+      <div class="shelfhead"><b>Reading queue</b><span class="note">Do these next, in this order</span></div>
+      <div class="itemrow"><svg width="10" height="16" viewBox="0 0 6 22" fill="#666"><circle cx="1.5" cy="4" r="1.2"/><circle cx="4.5" cy="4" r="1.2"/><circle cx="1.5" cy="11" r="1.2"/><circle cx="4.5" cy="11" r="1.2"/><circle cx="1.5" cy="18" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg><b>1</b><div class="thumb" style="width:32px;height:44px">CI</div><div class="grow"><div class="t">Crafting Interpreters</div><div class="s">Nystrom · 2021</div></div><span class="bar"><i style="width:34%"></i></span><span class="pct">34%</span><span class="s">Remove</span></div>
+      <div class="itemrow"><svg width="10" height="16" viewBox="0 0 6 22" fill="#666"><circle cx="1.5" cy="4" r="1.2"/><circle cx="4.5" cy="4" r="1.2"/><circle cx="1.5" cy="11" r="1.2"/><circle cx="4.5" cy="11" r="1.2"/><circle cx="1.5" cy="18" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg><b>2</b><div class="thumb" style="width:32px;height:44px">DW</div><div class="grow"><div class="t">Deep Work</div><div class="s">Newport · 2016</div></div><span class="bar"><i style="width:100%"></i></span><span class="pct">100%</span><span class="s">Remove</span></div>
+      <div class="itemrow" style="margin-bottom:18px"><svg width="10" height="16" viewBox="0 0 6 22" fill="#666"><circle cx="1.5" cy="4" r="1.2"/><circle cx="4.5" cy="4" r="1.2"/><circle cx="1.5" cy="11" r="1.2"/><circle cx="4.5" cy="11" r="1.2"/><circle cx="1.5" cy="18" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg><b>3</b><div class="thumb" style="width:32px;height:44px">ZO</div><div class="grow"><div class="t">Zero to One</div><div class="s">Thiel · 2014</div></div><span class="bar"><i style="width:0%"></i></span><span class="pct">0%</span><span class="s">Remove</span></div>
+
+      <div class="shelfhead"><b>Recent</b><span class="note">By last activity</span></div>
+      <div class="facethead">TODAY</div>
+      <div class="itemrow"><div class="thumb" style="width:32px;height:44px">AI</div><div class="grow"><div class="t">Attention Is All You Need</div><div class="s">Vaswani et al. · 2017</div></div><span class="s">12m today</span><span class="pct">68%</span></div>
+      <div class="facethead">YESTERDAY</div>
+      <div class="itemrow" style="margin-bottom:4px"><div class="thumb" style="width:32px;height:44px">TD</div><div class="grow"><div class="t">The Design of Everyday Things</div><div class="s">Norman · 2013</div></div><span class="s">2h ago</span><span class="pct">0%</span></div>
+      <p class="note" style="margin-top:10px">All three are rail views over the same query engine (§2): Collections = saved item sets (cards with count + cover stack), Queue = ordered reading queue (drag grip to reorder, existing reorder endpoint), Recent = items sorted by last activity (dashboard order). No detail pane in these views (Rune behaviour).</p>
+    </div>
+  </div>
+  <div class="frame-note"><b>Rail views — steal:</b> O centres replace the catalog centre; rail stays, detail pane hides. Data: /api/collections, /api/reading/queue (+reorder), /api/reading/dashboard.</div>
+</section>
+
+<!-- ============ FIND COVERS DETAIL ============ -->
+<section class="frame" id="covers-detail">
+  <div class="center" style="border-right:none">
+    <div class="zone"><span class="tag">Q · FIND COVERS — CARD ANATOMY <span class="steal">steal: Rune cover_card</span></span>
+      <div class="head"><h2>Find a book</h2><div class="seg" style="margin:0"><span>Rows</span><span class="on">Covers</span></div></div>
+      <div class="covergrid">
+        <div><div class="cover"><span>Attention Is All You Need</span><span class="s">Vaswani et al.</span></div><div class="t" style="margin-top:8px;white-space:normal">Attention Is All You Need</div><div class="s">Vaswani et al. · 2017</div><div class="bar" style="width:100%;margin-top:5px"><i style="width:68%"></i></div></div>
+        <div><div class="cover"><span>The Design of Everyday Things</span><span class="s">Don Norman</span></div><div class="t" style="margin-top:8px;white-space:normal">The Design of Everyday Things</div><div class="s">Don Norman · 2013</div><div class="bar" style="width:100%;margin-top:5px"><i style="width:0%"></i></div></div>
+        <div><div class="cover" style="outline:2px solid #555"><span>Crafting Interpreters</span><span class="s">Robert Nystrom</span></div><div class="t" style="margin-top:8px;white-space:normal">Crafting Interpreters</div><div class="s">Robert Nystrom · 2021</div><div class="bar" style="width:100%;margin-top:5px"><i style="width:34%"></i></div></div>
+        <div><div class="cover"><span>Deep Work</span><span class="s">Cal Newport</span></div><div class="t" style="margin-top:8px;white-space:normal">Deep Work</div><div class="s">Cal Newport · 2016</div><div class="bar" style="width:100%;margin-top:5px"><i style="width:100%"></i></div></div>
+      </div>
+      <p class="note" style="margin-top:14px"><b>Anatomy (E kept):</b> uniform 2:3 face → title below (≤2 lines) → author · year → progress bar only when progress &gt; 0 (second card shows the empty-track placeholder in lo-fi; hi-fi: hide at 0%). Real cover image when available, generated face (title + author, accent colour) otherwise — never artwork invented. Selected card = outline (third). Same paged query as Rows; bulk-select checkbox overlays top-left in bulk mode.</p>
+    </div>
+  </div>
+  <div class="frame-note"><b>Covers — steal:</b> Q card anatomy from Rune <code>cover_card</code>, with title-below kept per E. Explore shelves (K) reuse this card at larger size.</div>
+</section>
+
+<!-- ============ RESPONSIVE ============ -->
+<section class="frame" id="responsive">
+  <div class="center" style="border-right:none;display:flex;gap:28px;align-items:flex-start">
+    <div style="flex:none;width:360px">
+      <div class="zone" style="padding:12px"><span class="tag">P1 · FIND — NARROW (&lt;48rem)</span>
+        <div class="seg" style="margin:0 0 10px"><span class="on">Find</span><span>Research</span><span>Explore</span></div>
+        <div class="search" style="margin-bottom:8px">Search title, author, DOI, tag…</div>
+        <div class="chips"><span class="chip">machine-learning ✕</span><span class="chip sugg">design · 61 +</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+          <div><div class="cover"><span>Attention Is All You Need</span><span class="s">Vaswani</span></div><div class="t" style="margin-top:6px;white-space:normal;font-size:13px">Attention Is All You Need</div><div class="s">2017 · 68%</div></div>
+          <div><div class="cover"><span>Crafting Interpreters</span><span class="s">Nystrom</span></div><div class="t" style="margin-top:6px;white-space:normal;font-size:13px">Crafting Interpreters</div><div class="s">2021 · 34%</div></div>
+          <div><div class="cover"><span>Deep Work</span><span class="s">Newport</span></div><div class="t" style="margin-top:6px;white-space:normal;font-size:13px">Deep Work</div><div class="s">2016 · done</div></div>
+          <div><div class="cover"><span>Zero to One</span><span class="s">Thiel</span></div><div class="t" style="margin-top:6px;white-space:normal;font-size:13px">Zero to One</div><div class="s">2014</div></div>
+        </div>
+        <p class="note" style="margin-top:10px">Rail collapses to the mode pill + search; facets/chips go behind the Filters popover (current Svelte behaviour). Covers grid flows 2-up.</p>
+      </div>
+    </div>
+    <div style="flex:none;width:360px">
+      <div class="zone" style="padding:12px"><span class="tag">P2 · DETAIL — BOTTOM SHEET</span>
+        <div class="covergrid" style="grid-template-columns:1fr 1fr 1fr;opacity:.55;margin-bottom:12px">
+          <div class="cover"><span>Attention Is All You Need</span></div><div class="cover"><span>LoRA…</span></div><div class="cover"><span>Deep Learning</span></div>
+        </div>
+        <div style="border:1.5px solid var(--line);border-radius:14px 14px 8px 8px;background:#fff;padding:12px">
+          <div style="width:36px;height:4px;border-radius:99px;background:#bbb;margin:0 auto 10px"></div>
+          <div style="display:flex;gap:12px;align-items:flex-start">
+            <div class="thumb" style="width:64px;height:86px">COVER</div>
+            <div class="grow"><div class="t" style="white-space:normal">Attention Is All You Need</div><div class="s">Vaswani et al. · 2017</div><div class="bar" style="width:100%;margin-top:6px"><i style="width:68%"></i></div><div class="s">68% read</div></div>
+          </div>
+          <div class="btn primary" style="margin-top:10px"><svg width="13" height="13" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Continue reading</div>
+          <div class="btnrow"><div class="btn">Add to queue</div><div class="btn">Mark finished</div></div>
+        </div>
+        <p class="note" style="margin-top:10px">Selecting an item raises a bottom sheet (drag handle, dismiss by swipe-down/×/Esc); sheet expands full-screen for metadata. Research on narrow: table → cards with sub-line (G pattern). Explore: shelves scroll horizontally, hero stacks.</p>
+      </div>
+    </div>
+  </div>
+  <div class="frame-note"><b>Responsive — new:</b> P inherits current Svelte collapses (filters popover, preview under list) → sheet pattern on narrow. No separate mobile design system.</div>
+</section>
+
+<!-- ============ KEPT: DASHBOARD ============ -->
+<section class="frame" id="dashboard-kept">
+  <div class="center" style="border-right:none">
+    <div class="zone"><span class="tag">R · DASHBOARD — KEPT FROM CURRENT `/`</span>
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap">
+        <div><div class="facethead" style="margin-top:0">YOUR WORKSPACE</div><div style="font-size:22px;font-weight:700">Library Dashboard</div><div class="s">Pick up where you left off, or keep your catalog in shape.</div></div>
+        <div style="display:flex;gap:8px"><span class="btn primary" style="margin:0">Browse library</span><span class="btn" style="margin:0">Review metadata</span></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0">
+        <div class="fake" style="margin:0"><span class="s">Catalog</span><div style="font-size:22px;font-weight:700">4,598</div><span class="s">documents and books → Find</span></div>
+        <div class="fake" style="margin:0"><span class="s">In progress</span><div style="font-size:22px;font-weight:700">102</div><span class="s">0 minutes today → Continue</span></div>
+        <div class="fake" style="margin:0"><span class="s">Up next</span><div style="font-size:22px;font-weight:700">11</div><span class="s">50 minutes this week → Queue</span></div>
+        <div class="fake" style="margin:0"><span class="s">Content index</span><span class="s" style="float:right">102%</span><div class="bar" style="width:100%;margin:12px 0 6px"><i style="width:100%"></i></div><span class="s">100 need attention</span></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1.3fr 0.7fr;gap:12px">
+        <div class="fake" style="margin:0"><div style="display:flex;justify-content:space-between"><div><b style="color:#000">Continue reading</b><div class="s">Your active documents</div></div><span class="s" style="font-weight:600;color:#000">View all →</span></div>
+          <div class="itemrow" style="margin-top:10px"><span class="pill" style="font-size:10px;font-weight:700;letter-spacing:.05em">READING</span><div class="grow"><div class="t">The Essential Turing…</div><div class="s">Turing et al.</div></div><span class="pct">56%</span></div>
+          <div class="bar" style="width:calc(100% - 24px);margin:-2px 12px 8px"><i style="width:56%"></i></div>
+          <div class="itemrow"><span class="pill" style="font-size:10px;font-weight:700;letter-spacing:.05em">READING</span><div class="grow"><div class="t">The Intelligence Trap</div><div class="s">David Robson</div></div><span class="pct">1%</span></div>
+        </div>
+        <div class="fake" style="margin:0"><div style="display:flex;justify-content:space-between"><div><b style="color:#000">Queue</b><div class="s">What is next</div></div><span class="s" style="font-weight:600;color:#000">Manage</span></div>
+          <div class="s" style="margin-top:10px;line-height:2"><span class="pill">1</span> A Log-Structured Hash Table…<br><span class="pill">2</span> The Art of Doing Science…<br><span class="pill">3</span> Dynamo: Amazon’s Highly…</div>
+        </div>
+      </div>
+      <div class="fake" style="margin:12px 0 0"><div style="display:flex;justify-content:space-between"><div><b style="color:#000">Recently added</b><div class="s">Latest additions to your catalog</div></div><span class="s" style="font-weight:600;color:#000">View all →</span></div>
+        <div class="s" style="margin-top:8px">6 latest items as small cards (title · author · date added) → Recent rail view</div>
+      </div>
+      <p class="note" style="margin-top:10px">Kept screen, unchanged behaviour: stat cards deep-link (Catalog→Find, In progress→Continue, Up next→Queue, Content index→Diagnostics); “Browse library” → Find mode; “Review metadata” → future dedicated screen. Empty/error states as today.</p>
+    </div>
+  </div>
+  <div class="frame-note"><b>Dashboard — kept:</b> R is today’s `/` home. In the new IA it sits above the modes (rail/first screen): overview + deep links into Find/Continue/Queue, while Explore (J) is the immersive shelf. No data changes: dashboard + stats + content-index queries already exist.</div>
+</section>
+
+<!-- ============ KEPT: CONTINUE ============ -->
+<section class="frame" id="continue-kept">
+  <div class="center" style="border-right:none">
+    <div class="zone"><span class="tag">S · CONTINUE READING — KEPT FROM CURRENT `/continue`</span>
+      <div class="head"><h2>Continue Reading</h2><span class="note">All active documents · most recent first</span></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+        <div class="fake" style="margin:0;display:flex;gap:14px"><div class="thumb" style="width:64px;height:96px;flex:none">COVER</div><div class="grow" style="display:flex;flex-direction:column"><span class="kicker">CONTINUE</span><div class="t" style="white-space:normal;margin-top:4px">The Essential Turing: Seminal Writings in Computing…</div><div class="s" style="margin-top:4px">56% · Turing, Copeland</div><div class="bar" style="width:100%;margin-top:auto"><i style="width:56%"></i></div></div></div>
+        <div class="fake" style="margin:0;display:flex;gap:14px"><div class="thumb" style="width:64px;height:96px;flex:none">COVER</div><div class="grow" style="display:flex;flex-direction:column"><span class="kicker">CONTINUE</span><div class="t" style="white-space:normal;margin-top:4px">The Intelligence Trap</div><div class="s" style="margin-top:4px">1% · David Robson</div><div class="bar" style="width:100%;margin-top:auto"><i style="width:2%"></i></div></div></div>
+        <div class="fake" style="margin:0;display:flex;gap:14px"><div class="thumb" style="width:64px;height:96px;flex:none">COVER</div><div class="grow" style="display:flex;flex-direction:column"><span class="kicker">CONTINUE</span><div class="t" style="white-space:normal;margin-top:4px">Feynman Lectures on Computation</div><div class="s" style="margin-top:4px">28% · R. P. Feynman</div><div class="bar" style="width:100%;margin-top:auto"><i style="width:28%"></i></div></div></div>
+        <div class="fake" style="margin:0;display:flex;gap:14px"><div class="thumb" style="width:64px;height:96px;flex:none">COVER</div><div class="grow" style="display:flex;flex-direction:column"><span class="kicker">FINISHED</span><div class="t" style="white-space:normal;margin-top:4px">Deep Work</div><div class="s" style="margin-top:4px">100% · Newport</div><div class="bar" style="width:100%;margin-top:auto"><i style="width:100%"></i></div></div></div>
+      </div>
+      <p class="note" style="margin-top:12px">Kept screen: full 2-column card grid of everything in progress (not just the hero item — that’s J’s job in Explore). Card = cover thumb → CONTINUE/FINISHED kicker → title → “% · authors” → progress bar (springs to value on mount today; min 2% sliver so just-started books show). Empty state kept. Click → reader, returnTo preserved.</p>
+    </div>
+  </div>
+  <div class="frame-note"><b>Continue — kept:</b> S is today’s `/continue`. Reached from rail Continue, dashboard “View all”, and the In-progress stat card; Explore hero (J) deep-links here for the full list.</div>
+</section>
+
+<footer style="padding:0 24px 28px" class="note">
+  <b>v6 adds the kept screens:</b> R Dashboard (current `/`) · S Continue reading (current `/continue`) · O Collections upgraded to the current rich form. <b>Settled:</b> E kept · G sub-line · K expanded shelves · evidence/confidence + highlights-full-list on dedicated screens later · F flush-left · buttons slim, icons sparingly, no emojis · M resizable, highlights capped at latest 2 · N/O/P/Q framed. <b>Next: your approval → hi-fi.</b>
+</footer>
+</body>
+</html>

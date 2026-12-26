@@ -43,7 +43,7 @@
             </td>
             <td class="truncate px-2 py-3 text-text-secondary">{item.authors || 'Unknown'}</td>
             <td class="truncate px-2 py-3 text-text-secondary">{item.category || '—'}</td>
-            <td class="px-2 py-3 text-text-secondary"><span class="rounded border border-border bg-surface-1 px-1.5 py-0.5 text-xs font-medium uppercase">{item.filename.split('.').pop() || item.type}</span></td>
+            <td class="px-2 py-3 text-text-secondary"><span class="type-pill uppercase" class:paper={item.type === 'paper'}>{item.filename.split('.').pop() || item.type}</span></td>
             <td class="px-2 py-3 text-right tabular-nums text-text-secondary">{item.year || '—'}</td>
             <td class="px-2 py-3 text-right tabular-nums text-text-secondary">{formatSize(item.size)}</td>
             <td class="px-2 py-3 text-right">

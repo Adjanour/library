@@ -40,14 +40,22 @@
 </script>
 
 <div class="mx-auto w-full max-w-5xl space-y-6 pb-10">
-  <header class="flex flex-wrap items-end justify-between gap-4">
-    <div>
-      <a href="/settings" class="mb-3 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 -ml-1 text-sm text-text-secondary transition-colors hover:text-text-primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>Back to settings</a>
-      <p class="ui-label text-text-muted">Catalog quality</p><h2 class="ui-title mt-1 text-2xl text-text-primary text-pretty">Metadata Review</h2><p class="mt-2 text-sm text-text-secondary">Review suggestions from Crossref, Open Library, and GROBID before they change your catalog.</p></div>
-    <span class="rounded-full border border-border bg-surface-1 px-3 py-1.5 text-sm tabular-nums text-text-secondary">{suggestions.length} pending</span>
+  <header>
+    <a href="/settings" class="mb-6 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 -ml-1 text-[13px] text-text-muted transition-colors hover:text-text-primary"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>Back to settings</a>
+    <div class="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+      <div class="min-w-0">
+        <p class="ui-label text-text-muted">Catalog quality</p>
+        <h2 class="mt-2 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-text-primary text-pretty">Metadata Review</h2>
+        <p class="mt-2.5 max-w-xl text-sm leading-relaxed text-text-secondary">Review suggestions from Crossref, Open Library, and GROBID before they change your catalog.</p>
+      </div>
+      <div class="shrink-0 text-right" aria-label={`${suggestions.length} pending suggestions`}>
+        <div class="text-[26px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-text-primary">{suggestions.length.toLocaleString()}</div>
+        <div class="mt-1.5 text-xs text-text-muted">pending suggestions</div>
+      </div>
+    </div>
   </header>
 
-  <div class="flex flex-wrap items-center gap-2 border-b border-border pb-4"><button class={`rounded-full border px-3 py-1.5 text-xs ${source === '' ? 'border-border bg-surface-3 text-text-primary' : 'border-border text-text-secondary'}`} onclick={() => setSource('')}>All {suggestions.length}</button>{#each sources as item}<button class={`rounded-full border px-3 py-1.5 text-xs capitalize ${source === item ? 'border-border bg-surface-3 text-text-primary' : 'border-border text-text-secondary'}`} onclick={() => setSource(item)}>{item} {suggestions.filter((suggestion) => suggestion.source === item).length}</button>{/each}</div>
+  <div class="flex flex-wrap items-center gap-2 border-b border-border pb-4"><button class="shelf-chip capitalize-none" class:chip-on={source === ''} aria-pressed={source === ''} onclick={() => setSource('')}>All {suggestions.length.toLocaleString()}</button>{#each sources as item}<button class="shelf-chip capitalize" class:chip-on={source === item} aria-pressed={source === item} onclick={() => setSource(item)}>{item} {suggestions.filter((suggestion) => suggestion.source === item).length.toLocaleString()}</button>{/each}</div>
 
   {#if loading}<div class="space-y-3">{#each Array(3) as _}<div class="h-36 animate-pulse rounded-xl border border-border bg-surface-1"></div>{/each}</div>
   {:else if visible.length === 0}<section class="rounded-xl border border-dashed border-border bg-surface-1 px-6 py-14 text-center"><h3 class="font-semibold">Nothing to review</h3><p class="mt-2 text-sm text-text-secondary">Run “Find Metadata” from an item’s detail panel to collect suggestions.</p></section>

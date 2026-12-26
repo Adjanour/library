@@ -65,10 +65,17 @@ const app = new Hono();
 app.use("/api/*", async (context, next) => {
   const startedAt = performance.now();
   await next();
-  context.header(
-    "Server-Timing",
-    `runtime;dur=${(performance.now() - startedAt).toFixed(2)}`,
-  );
+  const durationMs = performance.now() - startedAt;
+  context.header("Server-Timing", `runtime;dur=${durationMs.toFixed(2)}`);
+  if (durationMs > 100) {
+    console.info(JSON.stringify({
+      event: "http.slow",
+      method: context.req.method,
+      path: context.req.path.replace(/\/\d+(?=\/|$)/g, "/:id"),
+      status: context.res.status,
+      duration_ms: Math.round(durationMs * 100) / 100,
+    }));
+  }
 });
 const databaseStartedAt = performance.now();
 const db = new DB(Deno.env.get("LIBRARY_DB_PATH") || undefined);

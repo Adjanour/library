@@ -6,7 +6,7 @@
   import { queryClient } from '$lib/queryClient';
   import { runtimeQueries } from '$lib/runtimeQueries';
   import { warmEpubOnIntent } from '$lib/epubCache';
-  import { fileExt, formatSize, purposeColor } from '$lib/utils';
+  import { fileExt, formatSize, purposeColor, stripHtml } from '$lib/utils';
   import { toast } from '$lib/toast.svelte';
   import { reducedMotion } from '$lib/motion';
   import MetadataEditor from './MetadataEditor.svelte';
@@ -21,7 +21,9 @@
     onSaved,
     onProgressChanged,
     isQueued,
-    onQueueChanged
+    onQueueChanged,
+    hideEvidenceUi = false,
+    researchForm = false
   }: {
     item: Item | null;
     progress: ReadingProgress | null;
@@ -33,6 +35,12 @@
     onProgressChanged: () => void;
     isQueued: boolean;
     onQueueChanged: () => void;
+    /** Research mode: evidence/suggestions UI lives on the dedicated
+     *  metadata screen later; skip both the fetches and the sections. */
+    hideEvidenceUi?: boolean;
+    /** Research form-first detail: metadata editor expanded at top,
+     *  reading-state/file-facts/preview sections hidden. */
+    researchForm?: boolean;
   } = $props();
 
   let editInput = $state({ percent: 0, page: 0, pages: 0 });
@@ -62,17 +70,25 @@
     suggestions = [];
     if (!id) return;
     let cancelled = false;
-    void Promise.all([queryClient.fetchQuery(runtimeQueries.itemEvidence(id)), queryClient.fetchQuery(runtimeQueries.itemRelated(id)), queryClient.fetchQuery(runtimeQueries.itemContentIndex(id)), queryClient.fetchQuery(runtimeQueries.itemSuggestions(id)), queryClient.fetchQuery(runtimeQueries.settings())])
-      .then(([nextEvidence, nextRelated, nextContentIndex, nextSuggestions, settings]) => {
-        if (!cancelled) {
-          metadataEvidence = nextEvidence;
-          relatedCopies = nextRelated;
-          contentIndex = nextContentIndex;
-          suggestions = nextSuggestions;
-          grobidConfigured = Boolean(settings.grobid_configured);
-        }
-      })
-      .catch(() => { /* older runtimes can still show the ordinary metadata */ });
+    if (hideEvidenceUi) {
+      void Promise.all([queryClient.fetchQuery(runtimeQueries.itemRelated(id)), queryClient.fetchQuery(runtimeQueries.itemContentIndex(id))])
+        .then(([nextRelated, nextContentIndex]) => {
+          if (!cancelled) { relatedCopies = nextRelated; contentIndex = nextContentIndex; }
+        })
+        .catch(() => { /* older runtimes can still show the ordinary metadata */ });
+    } else {
+      void Promise.all([queryClient.fetchQuery(runtimeQueries.itemEvidence(id)), queryClient.fetchQuery(runtimeQueries.itemRelated(id)), queryClient.fetchQuery(runtimeQueries.itemContentIndex(id)), queryClient.fetchQuery(runtimeQueries.itemSuggestions(id)), queryClient.fetchQuery(runtimeQueries.settings())])
+        .then(([nextEvidence, nextRelated, nextContentIndex, nextSuggestions, settings]) => {
+          if (!cancelled) {
+            metadataEvidence = nextEvidence;
+            relatedCopies = nextRelated;
+            contentIndex = nextContentIndex;
+            suggestions = nextSuggestions;
+            grobidConfigured = Boolean(settings.grobid_configured);
+          }
+        })
+        .catch(() => { /* older runtimes can still show the ordinary metadata */ });
+    }
     return () => { cancelled = true; };
   });
 
@@ -247,29 +263,29 @@
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling of the preview) -->
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" role="region" aria-label="Item details" tabindex="0"
       in:fade={{ duration: reducedMotion() ? 0 : 150 }}>
-      <div class="preview-identity flex items-start gap-3 border-b border-border px-3 py-2.5" in:fly={{ y: 6, duration: reducedMotion() ? 0 : 200 }}>
+      <div class="preview-identity flex items-start gap-4 border-b border-border px-4 py-4" in:fly={{ y: 6, duration: reducedMotion() ? 0 : 200 }}>
         {#if readable && !coverFailed}
-          <img src={thumbnailUrl} alt="" class="aspect-[2/3] w-11 shrink-0 rounded bg-surface-1 object-contain" onerror={() => (coverFailed = true)} />
+          <img src={thumbnailUrl} alt="" class="aspect-[2/3] w-20 shrink-0 rounded-md border border-border bg-surface-1 object-cover shadow-sm" onerror={() => (coverFailed = true)} />
         {:else}
-          <div class="aspect-[2/3] w-11 shrink-0 rounded border border-border bg-surface-2"></div>
+          <div class="aspect-[2/3] w-20 shrink-0 rounded-md border border-border bg-surface-2"></div>
         {/if}
-        <div class="min-w-0 flex-1">
-          <h2 class="preview-title wrap-anywhere leading-snug">{item.title}</h2>
-          <div class="mt-1 wrap-anywhere text-xs text-text-secondary">{item.authors || 'Unknown author'}{item.year ? ` · ${item.year}` : ''}</div>
-          <div class="mt-1.5 flex flex-wrap gap-1">
-            <span class="rounded bg-surface-3 px-1.5 py-0.5 text-xs text-text-secondary">{item.type}</span>
-            {#if item.purpose}<span class="rounded px-1.5 py-0.5 text-xs {purposeColor(item.purpose)}">{item.purpose}</span>{/if}
-            {#if item.category}<span class="bg-surface-3 px-1.5 py-0.5 text-xs text-text-secondary">{item.category}</span>{/if}
+        <div class="min-w-0 flex-1 pt-0.5">
+          <h2 class="preview-title wrap-anywhere text-[16px] font-semibold leading-snug tracking-[-0.01em] text-text-primary">{item.title}</h2>
+          <div class="mt-1 wrap-anywhere text-[13px] text-text-secondary">{item.authors || 'Unknown author'}{item.year ? ` · ${item.year}` : ''}</div>
+          <div class="mt-2.5 flex flex-wrap gap-1.5">
+            <span class="type-pill" class:paper={item.type === 'paper'} class:book={item.type === 'book'} class:ebook={item.type === 'ebook'}>{item.type}</span>
+            {#if item.purpose}<span class="rounded-full px-2 py-0.5 text-[11px] {purposeColor(item.purpose)}">{item.purpose}</span>{/if}
+            {#if item.category}<span class="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] text-text-secondary">{item.category}</span>{/if}
             {#each tags.slice(0, 3) as tag}
-              <span class="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text-muted">#{tag}</span>
+              <span class="rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-text-muted">#{tag}</span>
             {/each}
           </div>
         </div>
       </div>
 
-      <div class="preview-actions flex flex-wrap items-start gap-2 border-b border-border px-3 py-2">
+      <div class="preview-actions flex flex-wrap items-start gap-2 border-b border-border px-4 py-3">
         {#if readable}
-          <button class="ui-button-primary compact-action" title="Read (r)" onpointerenter={() => warmEpubOnIntent(item)} onfocus={() => warmEpubOnIntent(item)} onclick={() => { warmEpubOnIntent(item); onRead(item); }}>
+          <button class="ui-button-primary compact-action flex-1 justify-center" title="Read (r)" onpointerenter={() => warmEpubOnIntent(item)} onfocus={() => warmEpubOnIntent(item)} onclick={() => { warmEpubOnIntent(item); onRead(item); }}>
             <svg aria-hidden="true" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z" /><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" /></svg>
             Read
           </button>
@@ -299,6 +315,7 @@
 
       <!-- Scrolling body -->
       <div>
+        {#if !researchForm}
         <!-- Reading state -->
         <section class="border-b border-border p-4">
           <div class="mb-2 flex items-center justify-between">
@@ -309,10 +326,10 @@
           </div>
           {#if progress && progress.status !== 'unread'}
             <div class="flex items-center gap-2.5">
-              <div class="progress-track h-1.5 flex-1" role="progressbar" aria-valuenow={Math.round(progress.progress_percent)} aria-valuemin="0" aria-valuemax="100" aria-label={`Progress in ${item.title}`}>
+              <div class="progress-track h-2 flex-1" role="progressbar" aria-valuenow={Math.round(progress.progress_percent)} aria-valuemin="0" aria-valuemax="100" aria-label={`Progress in ${item.title}`}>
                 <div class="progress-fill" style:transform={barsMounted ? `scaleX(${clampPercent(progress.progress_percent) / 100})` : 'scaleX(0)'}></div>
               </div>
-              <span class="shrink-0 text-xs tabular-nums text-text-primary">{Math.round(progress.progress_percent)}%</span>
+              <span class="shrink-0 text-sm font-semibold tabular-nums text-text-primary">{Math.round(progress.progress_percent)}%</span>
             </div>
             {#if lastSession}
               <p class="mt-1.5 text-xs text-text-muted">Last read {relativeDay(lastSession.started_at)}{sessionSummary(lastSession) ? ` · ${sessionSummary(lastSession)}` : ''}</p>
@@ -381,17 +398,20 @@
             </div>
           {/if}
         </section>
+        {/if}
 
+        {#if !researchForm}
         <!-- File facts -->
         <section class="border-b border-border p-4 text-xs text-text-muted">
-          <div class="break-words text-[13px] font-medium leading-snug text-text-primary" title={item.filename}>{item.filename}</div>
-          <div class="mt-1 break-all text-[11px] leading-relaxed" title={item.path}>{item.path}</div>
+          <h3 class="ui-label mb-2.5 text-text-muted">Details</h3>
+          <div class="break-words text-xs leading-relaxed text-text-secondary" title={item.filename}>{item.filename}</div>
+          <div class="mt-1 line-clamp-2 break-all text-[11px] leading-relaxed" title={item.path}>{item.path}</div>
           <div class="mt-1">{formatSize(item.size)} · added {friendlyDate(item.added_at)}</div>
           {#if item.doi || item.isbn || item.arxiv_id}
-            <div class="mt-2 flex flex-wrap gap-1">
-              {#if item.doi}<span class="rounded bg-surface-3 px-1.5 py-0.5 max-w-full break-all">DOI {item.doi}</span>{/if}
-              {#if item.isbn}<span class="rounded bg-surface-3 px-1.5 py-0.5 max-w-full break-all">ISBN {item.isbn}</span>{/if}
-              {#if item.arxiv_id}<span class="rounded bg-surface-3 px-1.5 py-0.5 max-w-full break-all">arXiv {item.arxiv_id}</span>{/if}
+            <div class="mt-2.5 flex flex-wrap gap-1.5">
+              {#if item.doi}<span class="max-w-full break-all rounded-full border border-border bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-text-secondary">DOI {item.doi}</span>{/if}
+              {#if item.isbn}<span class="max-w-full break-all rounded-full border border-border bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-text-secondary">ISBN {item.isbn}</span>{/if}
+              {#if item.arxiv_id}<span class="max-w-full break-all rounded-full border border-border bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-text-secondary">arXiv {item.arxiv_id}</span>{/if}
             </div>
           {/if}
           <div class="mt-2">
@@ -401,8 +421,10 @@
             <div class="mt-2 text-warning">{relatedCopies.length} related {relatedCopies.length === 1 ? 'copy' : 'copies'} found</div>
           {/if}
           {#if item.description}
-            <p class="mt-2 text-xs leading-relaxed text-text-secondary line-clamp-4">{item.description}</p>
+            <h4 class="ui-label mt-4 text-text-muted">About</h4>
+            <p class="mt-1.5 text-[13px] leading-relaxed text-text-secondary line-clamp-4">{stripHtml(item.description)}</p>
           {/if}
+          {#if !hideEvidenceUi}
           <div class="mt-3 border-t border-border pt-3">
             <span class="ui-label text-text-muted">Online metadata suggestions</span>
             <p class="mt-1.5 text-xs leading-relaxed text-text-secondary">Uses Crossref and Open Library only when you click. A DOI/ISBN is preferred; otherwise the title and author are sent for a match.{#if grobidConfigured && ext === 'pdf'} GROBID sends this PDF to the endpoint configured by you, only when clicked.{/if}</p>
@@ -449,10 +471,19 @@
               </div>
             </details>
           {/if}
+          {/if}
         </section>
 
-        <!-- Editable metadata, collapsed by default -->
+        {/if}
+
+        <!-- Editable metadata: expanded form in Research, collapsed elsewhere -->
         <section class="border-b border-border p-4">
+          {#if researchForm}
+            <h3 class="ui-label text-text-muted">Edit metadata</h3>
+            <div class="research-form-fields mt-2">
+              <MetadataEditor {item} onSaved={onSaved} initiallyEditing />
+            </div>
+          {:else}
           <details>
             <summary class="flex cursor-pointer select-none items-center gap-1.5 rounded-md py-1 text-xs text-text-secondary transition-colors hover:text-text-primary">
               <svg class="disc-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
@@ -462,10 +493,11 @@
               <MetadataEditor {item} onSaved={onSaved} />
             </div>
           </details>
+          {/if}
         </section>
 
         <!-- First-page preview -->
-        {#if readable && !previewFailed}
+        {#if !researchForm && readable && !previewFailed}
           <section class="flex flex-col items-center p-4 pb-6">
             <div class="relative aspect-[3/4] w-full max-w-60 overflow-hidden rounded-md border border-border bg-surface-2" aria-busy={!previewLoaded}>
               {#if !previewLoaded}<div class="absolute inset-0 animate-pulse bg-surface-2" aria-hidden="true"></div>{/if}
@@ -510,6 +542,9 @@
 
 <style>
   .compact-action { min-height: 1.75rem; padding: 0.25rem 0.625rem; font-size: 0.75rem; }
+  /* Research form variant: denser fields than the default editor. */
+  .research-form-fields :global(label) { font-size: 11px; margin-bottom: 2px; }
+  .research-form-fields :global(.ui-field) { padding: 6px 9px; font-size: 13px; line-height: 1.35; }
   summary::-webkit-details-marker { display: none; }
   summary::marker { content: ""; }
   .more-chevron { flex-shrink: 0; transition: transform 200ms var(--ease-out, ease); }

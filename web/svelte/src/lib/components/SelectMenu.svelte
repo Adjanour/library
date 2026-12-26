@@ -39,7 +39,7 @@
 <div class="relative min-w-0" bind:this={root}>
   <button
     type="button"
-    class={`ui-field filter-control flex min-h-9 ${fullWidth ? "w-full" : "w-auto"} items-center justify-between gap-2 whitespace-nowrap rounded-full px-3.5 text-left text-xs text-text-secondary`}
+    class={`ui-field filter-control flex min-h-8 ${fullWidth ? "w-full" : "w-auto"} items-center justify-between gap-2 whitespace-nowrap rounded-full px-3 text-left text-xs text-text-secondary`}
     aria-label={label}
     aria-haspopup="listbox"
     aria-expanded={open}

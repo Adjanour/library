@@ -2,19 +2,62 @@
   import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { fly } from 'svelte/transition';
+  import { goto } from '$app/navigation';
   import { firstAppPaint, reducedMotion } from '$lib/motion';
+  import ModeSwitcher from '$lib/modes/ModeSwitcher.svelte';
+  import { catalogModes, type Mode } from '$lib/catalogQuery';
+  import { lastMode, rememberMode } from '$lib/modes/modeState.svelte';
+  import { createQuery } from '@tanstack/svelte-query';
+  import { runtimeQueries } from '$lib/runtimeQueries';
 
   type Link = { href: string; label: string; icon: string; hint?: string; group: 'main' | 'meta' };
 
   const items: Link[] = [
     { href: '/', label: 'Dashboard', icon: 'dashboard', group: 'main' },
+    { href: '/library', label: 'All Library', icon: 'library', group: 'main' },
+    { href: '/collections', label: 'Collections', icon: 'collections', group: 'main' },
     { href: '/continue', label: 'Continue Reading', icon: 'continue', group: 'main' },
     { href: '/queue', label: 'Queue', icon: 'queue', group: 'main' },
+    { href: '/review', label: 'Review', icon: 'review', group: 'main' },
     { href: '/recent', label: 'Recent', icon: 'recent', group: 'main' },
-    { href: '/collections', label: 'Collections', icon: 'collections', group: 'main' },
-    { href: '/library', label: 'All Library', icon: 'library', group: 'main' },
     { href: '/settings', label: 'Settings', icon: 'settings', hint: ',', group: 'meta' },
   ];
+
+  // Rail badges + facets (hi-fi sidebar): live counts, hidden when zero/unloaded.
+  const dashboardQuery = createQuery(runtimeQueries.dashboard());
+  const collectionsQuery = createQuery(runtimeQueries.collections());
+  const reviewQuery = createQuery(runtimeQueries.metadataReview());
+  const statsQuery = createQuery(runtimeQueries.stats());
+
+  function badgeFor(href: string): string | null {
+    let n: number | undefined;
+    if (href === '/collections') n = $collectionsQuery.data?.length;
+    else if (href === '/continue') n = $dashboardQuery.data?.currently_reading.length;
+    else if (href === '/queue') n = $dashboardQuery.data?.queue.length;
+    else if (href === '/review') n = $reviewQuery.data?.length;
+    return n && n > 0 ? n.toLocaleString() : null;
+  }
+
+  const typeRows = $derived(
+    Object.entries($statsQuery.data?.by_type ?? {})
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, count]) => ({ name, label: name === 'ebook' ? 'eBook' : name[0].toUpperCase() + name.slice(1), count })),
+  );
+  const categoryRows = $derived(
+    Object.entries($statsQuery.data?.by_category ?? {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([name, count]) => ({ name, label: name.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), count })),
+  );
+
+  function applyFacet(kind: 'type' | 'category', value: string) {
+    const onLibrary = page.url.pathname.startsWith('/library');
+    const params = new URLSearchParams(onLibrary ? page.url.search : '');
+    if (params.get(kind) === value) params.delete(kind);
+    else params.set(kind, value);
+    params.delete('page');
+    void goto(`/library?${params.toString()}`, { keepFocus: true, noScroll: true });
+  }
 
   // Shortcut hints follow the platform, like the shell keyboard handler:
   // Cmd on macOS, Ctrl elsewhere. Hardcoding ⌘ misleads Linux/Windows users.
@@ -32,6 +75,26 @@
   let highlight = $state({ top: 0, height: 0, visible: false });
 
   const activeIndex = $derived(items.findIndex((item) => item.href === page.url.pathname));
+
+  // The mode pill lives in the rail on every screen; in Explore the rail
+  // itself is hidden by the shell and the pill moves into its topbar.
+  const modeParam = $derived(page.url.searchParams.get('mode') ?? '');
+  const currentMode = $derived<Mode>(
+    (catalogModes as readonly string[]).includes(modeParam) ? (modeParam as Mode) : lastMode(),
+  );
+  function selectMode(next: Mode) {
+    rememberMode(next);
+    // Mouse-driven switch: the library page crossfades on arrival
+    // (keyboard switches stay instant via its own setMode path).
+    try { localStorage.setItem('library-mode-anim', '1'); } catch { /* private mode */ }
+    if (page.url.pathname.startsWith('/library')) {
+      const params = new URLSearchParams(page.url.search);
+      if (next === 'find') params.delete('mode'); else params.set('mode', next);
+      void goto(`/library?${params.toString()}`, { keepFocus: true, noScroll: true });
+    } else {
+      void goto(next === 'find' ? '/library' : `/library?mode=${next}`);
+    }
+  }
 
   // Entrance cascade plays once per session, on the first app paint.
   const playIntro = firstAppPaint() && !reducedMotion();
@@ -113,6 +176,9 @@
     </span>
     <span class="ui-title text-sm text-text-primary">Library</span>
   </a>
+  <div class="mb-4 px-1">
+    <ModeSwitcher mode={currentMode} onSelect={selectMode} />
+  </div>
   <nav class="relative" aria-label="Primary navigation">
     <div
       class="sidebar-highlight rounded"
@@ -131,12 +197,38 @@
         aria-current={activeIndex === index ? 'page' : undefined}
         in:fly={intro(index)}
         href={item.href}
-      >{@render navIcon(item.icon)}<span class="min-w-0 flex-1 truncate">{item.label}</span>{#if item.hint}<kbd>{modText}{item.hint}</kbd>{/if}</a>
+      >{@render navIcon(item.icon)}<span class="min-w-0 flex-1 truncate">{item.label}</span>{#if badgeFor(item.href)}<span class="nav-badge">{badgeFor(item.href)}</span>{/if}{#if item.hint}<kbd>{modText}{item.hint}</kbd>{/if}</a>
     {/each}
   </nav>
-  <div class="mt-auto border-t border-border pt-3 text-xs text-text-muted">
-    <p class="mt-1.5 flex items-center gap-2"><kbd>{modText}K</kbd> Search and commands</p>
-    <p class="mt-1 flex items-center gap-2"><kbd>{modText}\</kbd> Toggle sidebar</p>
+  {#if typeRows.length || categoryRows.length}
+    <div class="mt-4 min-h-0 flex-1 overflow-y-auto border-t border-border/70 pt-3" aria-label="Library facets">
+      <div class="ui-label px-3 text-text-muted">Type</div>
+      {#each typeRows as row (row.name)}
+        <button
+          type="button"
+          class="facet-row"
+          class:on={page.url.searchParams.get('type') === row.name}
+          aria-pressed={page.url.searchParams.get('type') === row.name}
+          onclick={() => applyFacet('type', row.name)}
+        ><span>{row.label}</span><span class="tabular-nums">{row.count.toLocaleString()}</span></button>
+      {/each}
+      <div class="ui-label mt-4 px-3 text-text-muted">Category</div>
+      {#each categoryRows as row (row.name)}
+        <button
+          type="button"
+          class="facet-row"
+          class:on={page.url.searchParams.get('category') === row.name}
+          aria-pressed={page.url.searchParams.get('category') === row.name}
+          onclick={() => applyFacet('category', row.name)}
+        ><span class="truncate">{row.label}</span><span class="tabular-nums">{row.count.toLocaleString()}</span></button>
+      {/each}
+    </div>
+  {/if}
+  <div class="border-t border-border pt-3 text-[11px] text-text-muted">
+    <p class="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+      <span class="inline-flex items-center gap-1.5"><kbd>{modText}K</kbd> Search</span>
+      <span class="inline-flex items-center gap-1.5"><kbd>{modText}\</kbd> Sidebar</span>
+    </p>
   </div>
 </aside>
 
